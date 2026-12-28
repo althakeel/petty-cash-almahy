@@ -1,15 +1,15 @@
 # بيتي كاش د. الماحي
 
-Arabic petty cash ledger built with Next.js and MongoDB.
+Arabic petty cash ledger built with Next.js and Supabase.
 
-## Connect MongoDB
+## Connect Supabase
 
 1. Copy `.env.example` to `.env.local`.
-2. Set `MONGODB_URI` to your connection string. Optionally change `MONGODB_DB`.
-3. Restart the server.
+2. Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`.
+3. In the Supabase SQL editor, run `supabase/schema.sql`.
+4. Restart the server.
 
-The app creates the `entries`, `events`, and `settings` collections automatically.
-Until `MONGODB_URI` is set, data is kept locally in `data/ledger.json`. To move local data into MongoDB, download a backup before connecting and restore it afterwards.
+Until those values are set, data is kept locally in `data/ledger.json`. To move local data into Supabase, download a backup before connecting and restore it afterwards.
 
 ## Connect Google Sheets
 

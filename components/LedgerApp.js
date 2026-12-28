@@ -383,7 +383,7 @@ export default function LedgerApp() {
   }
 
   function backup() {
-    const { storage, sheet, serviceAccount, ...rest } = data;
+    const { storage, sheet, serviceAccount, scriptUrl, ...rest } = data;
     download(new Blob([JSON.stringify(rest, null, 2)], { type: 'application/json' }), `${TITLE} - نسخة احتياطية ${todayISO()}.json`);
   }
 
@@ -499,7 +499,7 @@ export default function LedgerApp() {
           </div>
           {data.storage && (
             <span className={`storage ${data.storage}`} title={data.storage === 'local' ? 'أضف MONGODB_URI في ملف .env.local' : undefined}>
-              <Icon name="db" size={14} /> {data.storage === 'mongodb' ? 'متصل بـ MongoDB' : 'تخزين محلي مؤقت'}
+              <Icon name="db" size={14} /> {data.storage === 'supabase' ? 'متصل بـ Supabase' : data.storage === 'mongodb' ? 'متصل بـ MongoDB' : 'تخزين محلي مؤقت'}
             </span>
           )}
         </div>
@@ -641,7 +641,7 @@ export default function LedgerApp() {
       </Modal>
 
       <Modal open={sheetOpen} onClose={() => setSheetOpen(false)} labelledBy="sheetTitle">
-        <SheetForm sheet={data.sheet} serviceAccount={data.serviceAccount} onClose={() => setSheetOpen(false)}
+        <SheetForm sheet={data.sheet} scriptUrl={data.scriptUrl} serviceAccount={data.serviceAccount} onClose={() => setSheetOpen(false)}
           onConnect={async (v) => {
             const { ledger: next } = await mutate('PUT', '/api/sheet', v);
             setSheetOpen(false);

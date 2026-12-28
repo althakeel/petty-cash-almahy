@@ -2,12 +2,12 @@ import { createHash, randomUUID } from 'node:crypto';
 import { getStore } from '@/lib/store';
 import { buildLedger, isDate, validateEntry } from '@/lib/ledger';
 import { diffEntries, parseSheetUrl, rowsToEntries, sheetLink } from '@/lib/sheet';
-import { fetchSheetRows, serviceAccountEmail, SheetError } from '@/lib/google';
+import { fetchSheetRows, serviceAccountEmail, SheetError, scriptSheetUrl } from '@/lib/google';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const SYNC_INTERVAL = 5000;
+const SYNC_INTERVAL = process.env.GOOGLE_APPS_SCRIPT_URL ? 60000 : 5000;
 const sync = globalThis.__pettyCashSync ?? (globalThis.__pettyCashSync = { at: 0, running: null, error: '' });
 
 const json = (body, status = 200) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -23,7 +23,7 @@ function present(store, data) {
     syncedAt: sync.at || data.sheet.syncedAt || 0,
     error: sync.error,
   } : null;
-  return { ...data, sheet, storage: store.kind, serviceAccount: serviceAccountEmail() };
+  return { ...data, sheet, storage: store.kind, serviceAccount: serviceAccountEmail(), scriptUrl: scriptSheetUrl() };
 }
 
 async function snapshot(store) {
@@ -246,8 +246,8 @@ async function handle(request, context) {
     return fail('غير موجود.', 404);
   } catch (err) {
     console.error(err);
-    const mongo = err?.name?.startsWith('Mongo');
-    return fail(mongo ? 'تعذر الاتصال بقاعدة البيانات.' : 'حدث خطأ أثناء الحفظ.', 500);
+    const database = err?.name?.startsWith('Mongo') || err?.name === 'SupabaseError';
+    return fail(database ? 'تعذر الاتصال بقاعدة البيانات.' : 'حدث خطأ أثناء الحفظ.', 500);
   }
 }
 

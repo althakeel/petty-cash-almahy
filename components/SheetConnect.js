@@ -14,8 +14,8 @@ function downloadTemplate() {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function SheetForm({ sheet, serviceAccount, onConnect, onDisconnect, onClose }) {
-  const [url, setUrl] = useState(sheet?.url || '');
+export function SheetForm({ sheet, scriptUrl, serviceAccount, onConnect, onDisconnect, onClose }) {
+  const [url, setUrl] = useState(scriptUrl || sheet?.url || '');
   const [monthFirst, setMonthFirst] = useState(Boolean(sheet?.monthFirst));
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -33,15 +33,15 @@ export function SheetForm({ sheet, serviceAccount, onConnect, onDisconnect, onCl
         <button type="button" className="icon-button" onClick={onClose} aria-label="إغلاق"><Icon name="close" /></button>
       </div>
       <ol className="steps">
-        {serviceAccount
+        {scriptUrl ? <li>سيتم استيراد البيانات عبر Apps Script دون مشاركة الشيت للعامة.</li> : serviceAccount
           ? <li>شارك الشيت مع <b className="num email">{serviceAccount}</b> بصلاحية عرض.</li>
           : <li>من زر المشاركة في الشيت اختر «أي شخص لديه الرابط» بصلاحية عرض.</li>}
         <li>اجعل الصف الأول عناوين: <b>التاريخ، الوصف، مدين، دائن</b>. ويمكن إضافة عمود <b>للعلم فقط</b>.</li>
-        <li>انسخ رابط الصفحة المطلوبة من الشيت والصقه هنا.</li>
+        {!scriptUrl && <li>انسخ رابط الصفحة المطلوبة من الشيت والصقه هنا.</li>}
       </ol>
       <label className="field">رابط Google Sheets
         <input className="ltr" type="url" inputMode="url" autoComplete="off" placeholder="https://docs.google.com/spreadsheets/d/..."
-          value={url} onChange={(e) => { setUrl(e.target.value); setError(''); }} />
+          readOnly={Boolean(scriptUrl)} value={url} onChange={(e) => { setUrl(e.target.value); setError(''); }} />
       </label>
       <label className="field">صيغة التاريخ في الشيت
         <select value={monthFirst ? 'mdy' : 'dmy'} onChange={(e) => setMonthFirst(e.target.value === 'mdy')}>

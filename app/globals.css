@@ -117,7 +117,7 @@ input:focus-visible, select:focus-visible { outline: none; }
 .backup-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .backup-row button.small { padding-inline: 6px; gap: 5px; font-size: 12px; }
 .storage { justify-self: start; display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 20px; font-size: 12px; font-weight: 600; }
-.storage.mongodb { color: var(--in); background: var(--in-bg); }
+.storage.mongodb, .storage.supabase { color: var(--in); background: var(--in-bg); }
 .storage.local { color: var(--muted); background: var(--card-2); }
 
 .main { display: grid; gap: 20px; padding-bottom: 60px; }
