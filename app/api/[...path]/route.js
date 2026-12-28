@@ -1,0 +1,254 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { getStore } from '@/lib/store';
+import { buildLedger, isDate, validateEntry } from '@/lib/ledger';
+import { diffEntries, parseSheetUrl, rowsToEntries, sheetLink } from '@/lib/sheet';
+import { fetchSheetRows, serviceAccountEmail, SheetError } from '@/lib/google';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+const SYNC_INTERVAL = 5000;
+const sync = globalThis.__pettyCashSync ?? (globalThis.__pettyCashSync = { at: 0, running: null, error: '' });
+
+const json = (body, status = 200) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
+const fail = (error, status = 400) => json({ error }, status);
+const validOpening = (v) => Number.isSafeInteger(v) && Math.abs(v) <= 1e13;
+
+function present(store, data) {
+  const sheet = data.sheet ? {
+    url: sheetLink(data.sheet),
+    monthFirst: Boolean(data.sheet.monthFirst),
+    count: data.sheet.count ?? 0,
+    skipped: data.sheet.skipped ?? [],
+    syncedAt: sync.at || data.sheet.syncedAt || 0,
+    error: sync.error,
+  } : null;
+  return { ...data, sheet, storage: store.kind, serviceAccount: serviceAccountEmail() };
+}
+
+async function snapshot(store) {
+  return present(store, await store.read());
+}
+
+function makeEvent(data, action, subject, previous, offset = 0) {
+  const { balance } = buildLedger(data.entries, data.opening);
+  const event = { id: randomUUID(), action, at: Date.now() + offset, amount: subject.amount, balance };
+  if (subject.kind) {
+    Object.assign(event, { kind: subject.kind, description: subject.description, date: subject.date, entryId: subject.id });
+  }
+  if (subject.source === 'sheet') event.source = 'sheet';
+  if (previous != null && previous !== subject.amount) event.previous = previous;
+  return event;
+}
+
+async function logEvent(store, action, subject, previous) {
+  const data = await store.read();
+  const event = makeEvent(data, action, subject, previous);
+  await store.addEvent(event);
+  return { ledger: present(store, { ...data, events: [event, ...data.events].slice(0, 200) }), event };
+}
+
+async function syncSheet(store, config, { initial = false } = {}) {
+  const rows = await fetchSheetRows(config);
+  const result = rowsToEntries(rows, { monthFirst: config.monthFirst });
+  if (result.error) throw new SheetError(result.error);
+
+  const data = await store.read();
+  if (!initial && data.sheet?.id !== config.id) return;
+  const digest = createHash('sha1').update(JSON.stringify([result.entries, result.opening, result.skipped])).digest('hex');
+  sync.at = Date.now();
+  sync.error = '';
+  if (!initial && data.sheet.digest === digest) return;
+
+  const before = data.entries.filter((e) => e.source === 'sheet');
+  const sheet = {
+    id: config.id, gid: config.gid, monthFirst: Boolean(config.monthFirst),
+    digest, count: result.entries.length, skipped: result.skipped.slice(0, 20), syncedAt: sync.at,
+  };
+  const update = { sheet };
+  if (result.opening != null && validOpening(result.opening)) update.opening = result.opening;
+  await store.syncSheet(result.entries, update);
+  if (initial) return;
+
+  const next = await store.read();
+  const changes = diffEntries(before, result.entries).slice(0, 20);
+  for (const [i, c] of changes.entries()) await store.addEvent(makeEvent(next, c.action, c.entry, c.previous, i));
+  if (update.opening != null && update.opening !== data.opening) {
+    await store.addEvent(makeEvent(next, 'opening', { amount: update.opening, source: 'sheet' }, data.opening, changes.length));
+  }
+}
+
+function runSync(store, config, options) {
+  const task = (sync.running ?? Promise.resolve()).catch(() => {}).then(() => syncSheet(store, config, options));
+  sync.running = task;
+  task.finally(() => { if (sync.running === task) sync.running = null; }).catch(() => {});
+  return task;
+}
+
+async function autoSync(store) {
+  const { sheet } = await store.read();
+  if (!sheet) return;
+  if (sync.running) return sync.running.catch(() => {});
+  if (Date.now() - sync.at < SYNC_INTERVAL) return;
+  try {
+    await runSync(store, sheet);
+  } catch (err) {
+    sync.at = Date.now();
+    sync.error = err instanceof SheetError ? err.message : 'تعذر تحديث بيانات الشيت.';
+    if (!(err instanceof SheetError)) console.error(err);
+  }
+}
+
+function sanitizeBackup(data) {
+  if (!data || !Array.isArray(data.entries) || !validOpening(data.opening)) return null;
+  const ids = new Set();
+  const unique = (id) => {
+    const next = typeof id === 'string' && id && !ids.has(id) ? id.slice(0, 64) : randomUUID();
+    ids.add(next);
+    return next;
+  };
+  const entries = [];
+  for (const raw of data.entries) {
+    const { value } = validateEntry(raw);
+    if (!value) return null;
+    entries.push({
+      id: unique(raw.id), ...value, createdAt: Number.isFinite(raw.createdAt) ? raw.createdAt : Date.now(),
+      ...(raw.source === 'sheet' ? { source: 'sheet' } : {}),
+    });
+  }
+  ids.clear();
+  const events = (Array.isArray(data.events) ? data.events : [])
+    .filter((e) => e && Number.isFinite(e.at) && Number.isSafeInteger(e.amount) && Number.isSafeInteger(e.balance))
+    .slice(0, 200)
+    .map((e) => ({
+      id: unique(e.id),
+      action: String(e.action || ''),
+      at: e.at,
+      amount: e.amount,
+      balance: e.balance,
+      ...(e.kind ? { kind: String(e.kind), description: String(e.description || ''), date: isDate(e.date) ? e.date : '' } : {}),
+      ...(e.source === 'sheet' ? { source: 'sheet' } : {}),
+      ...(Number.isSafeInteger(e.previous) ? { previous: e.previous } : {}),
+    }));
+  return { opening: data.opening, startDate: isDate(data.startDate) ? data.startDate : '', entries, events };
+}
+
+async function handle(request, context) {
+  try {
+    const { path } = await context.params;
+    const route = path.join('/');
+    const method = request.method;
+
+    if (method !== 'GET') {
+      const origin = request.headers.get('origin');
+      if (origin && new URL(origin).host !== request.headers.get('host')) return fail('طلب غير مسموح.', 403);
+    }
+
+    const store = await getStore();
+    if (method === 'GET') {
+      if (route !== 'ledger') return fail('غير موجود.', 404);
+      await autoSync(store);
+      return json(await snapshot(store));
+    }
+
+    let body = {};
+    if (method !== 'DELETE') {
+      const text = await request.text();
+      if (text.length > 10 * 1024 * 1024) return fail('الملف كبير جداً.', 413);
+      try { body = text ? JSON.parse(text) : {}; } catch { return fail('بيانات غير صالحة.'); }
+      if (!body || typeof body !== 'object') return fail('بيانات غير صالحة.');
+    }
+
+    if (method === 'PUT' && route === 'sheet') {
+      const parsed = parseSheetUrl(body.url);
+      if (!parsed) return fail('اكتب رابط Google Sheets صحيح.');
+      try {
+        await runSync(store, { ...parsed, monthFirst: Boolean(body.monthFirst) }, { initial: true });
+      } catch (err) {
+        if (err instanceof SheetError) return fail(err.message);
+        throw err;
+      }
+      return json({ ledger: await snapshot(store) });
+    }
+
+    if (method === 'POST' && route === 'sheet/sync') {
+      const { sheet } = await store.read();
+      if (!sheet) return fail('لا يوجد شيت متصل.');
+      try {
+        await runSync(store, sheet);
+      } catch (err) {
+        if (!(err instanceof SheetError)) throw err;
+        sync.at = Date.now();
+        sync.error = err.message;
+      }
+      return json({ ledger: await snapshot(store) });
+    }
+
+    if (method === 'DELETE' && route === 'sheet') {
+      await sync.running?.catch(() => {});
+      await store.syncSheet([], { sheet: null });
+      sync.at = 0;
+      sync.error = '';
+      return json({ ledger: await snapshot(store) });
+    }
+
+    if (method === 'POST' && (route === 'entries' || route === 'entries/restore')) {
+      const { value, error } = validateEntry(body);
+      if (error) return fail(error);
+      const restoring = route === 'entries/restore';
+      const entry = {
+        id: restoring && typeof body.id === 'string' && body.id ? body.id.slice(0, 64) : randomUUID(),
+        ...value,
+        createdAt: restoring && Number.isFinite(body.createdAt) ? body.createdAt : Date.now(),
+      };
+      if (!(await store.insertEntry(entry))) return fail('العملية موجودة بالفعل.', 409);
+      return json({ ...(await logEvent(store, restoring ? 'restore' : 'add', entry)), entry }, restoring ? 200 : 201);
+    }
+
+    if (path[0] === 'entries' && path.length === 2) {
+      const id = path[1];
+      const current = (await store.read()).entries.find((e) => e.id === id);
+      if (current?.source === 'sheet') return fail('هذه العملية من Google Sheets. عدّلها داخل الشيت.', 409);
+      if (method === 'PUT') {
+        const { value, error } = validateEntry(body);
+        if (error) return fail(error);
+        const before = await store.updateEntry(id, value);
+        if (!before) return fail('العملية غير موجودة.', 404);
+        const entry = { ...before, ...value };
+        return json({ ...(await logEvent(store, 'edit', entry, before.amount)), entry });
+      }
+      if (method === 'DELETE') {
+        const entry = await store.deleteEntry(id);
+        if (!entry) return fail('العملية غير موجودة.', 404);
+        return json({ ...(await logEvent(store, 'delete', entry)), entry });
+      }
+    }
+
+    if (method === 'PUT' && route === 'settings') {
+      if (!validOpening(body.opening)) return fail('اكتب رقم صحيح.');
+      const startDate = body.startDate || '';
+      if (startDate && !isDate(startDate)) return fail('تاريخ غير صالح.');
+      const previous = await store.setSettings({ opening: body.opening, startDate });
+      return json(await logEvent(store, 'opening', { amount: body.opening }, previous));
+    }
+
+    if (method === 'POST' && route === 'backup') {
+      const data = sanitizeBackup(body);
+      if (!data) return fail('ملف النسخة الاحتياطية غير صالح.');
+      const { sheet } = await store.read();
+      if (!sheet) data.entries = data.entries.map(({ source, ...e }) => e);
+      else data.sheet = { ...sheet, digest: '' };
+      await store.replaceAll(data);
+      sync.at = 0;
+      return json({ ledger: await snapshot(store) });
+    }
+
+    return fail('غير موجود.', 404);
+  } catch (err) {
+    console.error(err);
+    const mongo = err?.name?.startsWith('Mongo');
+    return fail(mongo ? 'تعذر الاتصال بقاعدة البيانات.' : 'حدث خطأ أثناء الحفظ.', 500);
+  }
+}
+
+export { handle as GET, handle as POST, handle as PUT, handle as DELETE };

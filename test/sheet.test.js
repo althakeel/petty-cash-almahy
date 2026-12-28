@@ -1,0 +1,33 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { diffEntries, parseCsv, parseSheetDate, parseSheetUrl, rowsToEntries } from '../lib/sheet.js';
+
+test('parses sheet links', () => {
+  const id = '1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789';
+  assert.deepEqual(parseSheetUrl(`https://docs.google.com/spreadsheets/d/${id}/edit#gid=42`), { id, gid: '42' });
+  assert.equal(parseSheetUrl('https://example.com/spreadsheets/d/' + id), null);
+});
+
+test('parses dates', () => {
+  assert.equal(parseSheetDate('05/12/2026'), '2026-12-05');
+  assert.equal(parseSheetDate('12/05/2026', true), '2026-12-05');
+  assert.equal(parseSheetDate('2026-12-05'), '2026-12-05');
+  assert.equal(parseSheetDate(46361), '2026-12-05');
+});
+
+test('converts rows into entries', () => {
+  const rows = parseCsv('التاريخ,الوصف,مدين (مستلم),دائن (مدفوع),الرصيد\n,رصيد أول المدة,,,500\n01/12/2026,"عهدة, أولى","1,000.00",,1500\n02/12/2026,وقود,,250,1250\nxx,خطأ,,10,\n,الإجمالي,1000,250,1250\n');
+  const { entries, skipped, opening } = rowsToEntries(rows);
+  assert.equal(opening, 50000);
+  assert.deepEqual(entries.map((e) => [e.kind, e.amount, e.description]), [['in', 100000, 'عهدة, أولى'], ['out', 25000, 'وقود']]);
+  assert.deepEqual(skipped, [5]);
+
+  const changed = rowsToEntries(parseCsv('التاريخ,الوصف,مدين,دائن\n\n01/12/2026,"عهدة, أولى",1000,\n02/12/2026,وقود,,300\n03/12/2026,جديد,,5\n')).entries;
+  assert.deepEqual(diffEntries(entries, changed).map((c) => c.action), ['edit', 'add']);
+});
+
+test('supports amount and type columns', () => {
+  const { entries } = rowsToEntries([['Date', 'Description', 'Type', 'Amount'], ['2026-12-01', 'x', 'expense', 20]]);
+  assert.equal(entries[0].kind, 'out');
+  assert.ok(rowsToEntries([['a', 'b']]).error);
+});
