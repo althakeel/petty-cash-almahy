@@ -251,6 +251,7 @@ export default function LedgerApp() {
       const fresh = next.events.filter((e) => !known.current.has(e.id));
       next.events.forEach((e) => known.current.add(e.id));
       setData(next);
+      if (!notify && next.sheet) setPeriod('all');
       setReady(true);
       setLoadError('');
       if (notify) fresh.slice(0, 3).reverse().forEach((event) => toast({ event }));
@@ -642,12 +643,13 @@ export default function LedgerApp() {
 
       <Modal open={sheetOpen} onClose={() => setSheetOpen(false)} labelledBy="sheetTitle">
         <SheetForm sheet={data.sheet} scriptUrl={data.scriptUrl} serviceAccount={data.serviceAccount} onClose={() => setSheetOpen(false)}
+          onPreview={(v) => api('POST', '/api/sheet/preview', v)}
           onConnect={async (v) => {
             const { ledger: next } = await mutate('PUT', '/api/sheet', v);
             setSheetOpen(false);
-            const dates = next.entries.filter((e) => e.source === 'sheet').map((e) => e.date).sort();
-            const latest = dates.at(-1);
-            if (latest && (latest < range[0] || latest > range[1])) setPeriod(latest.slice(0, 7));
+            setPeriod('all');
+            setQuery('');
+            setKindFilter('');
             toast({ message: `تم ربط الشيت وقراءة ${next.sheet.count} عملية.` });
           }}
           onDisconnect={async () => {

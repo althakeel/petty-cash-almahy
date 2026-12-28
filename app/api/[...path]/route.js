@@ -48,14 +48,27 @@ async function logEvent(store, action, subject, previous) {
   return { ledger: present(store, { ...data, events: [event, ...data.events].slice(0, 200) }), event };
 }
 
-async function syncSheet(store, config, { initial = false } = {}) {
+async function readSheet(config) {
   const rows = await fetchSheetRows(config);
   const result = rowsToEntries(rows, { monthFirst: config.monthFirst });
   if (result.error) throw new SheetError(result.error);
 
-  const data = await store.read();
-  if (!initial && data.sheet?.id !== config.id) return;
   const digest = createHash('sha1').update(JSON.stringify([result.entries, result.opening, result.skipped])).digest('hex');
+  return { ...result, digest };
+}
+
+async function syncSheet(store, config, { initial = false, previewDigest } = {}) {
+  const result = await readSheet(config);
+  const { digest } = result;
+  if (initial && previewDigest !== digest) throw new SheetError('تغيرت بيانات الشيت. أعد المعاينة قبل الربط.');
+  const data = await store.read();
+  if (!initial && (data.sheet?.id !== config.id || data.sheet.gid !== config.gid)) return;
+  if (!result.entries.length && data.entries.some(e => e.source === 'sheet')) {
+    throw new SheetError('لا توجد عمليات مقروءة في الشيت. تم الاحتفاظ بالعمليات السابقة.');
+  }
+  if (result.skipped.length) {
+    throw new SheetError('تعذر قراءة صفوف الشيت: ' + result.skipped.slice(0, 20).join(', '));
+  }
   sync.at = Date.now();
   sync.error = '';
   if (!initial && data.sheet.digest === digest) return;
@@ -67,7 +80,7 @@ async function syncSheet(store, config, { initial = false } = {}) {
   };
   const update = { sheet };
   if (result.opening != null && validOpening(result.opening)) update.opening = result.opening;
-  await store.syncSheet(result.entries, update);
+  await store.syncSheet(result.entries, update, before);
   if (initial) return;
 
   const next = await store.read();
@@ -159,11 +172,19 @@ async function handle(request, context) {
       if (!body || typeof body !== 'object') return fail('بيانات غير صالحة.');
     }
 
-    if (method === 'PUT' && route === 'sheet') {
+    const preview = method === 'POST' && route === 'sheet/preview';
+    if (preview || (method === 'PUT' && route === 'sheet')) {
       const parsed = parseSheetUrl(body.url);
       if (!parsed) return fail('اكتب رابط Google Sheets صحيح.');
       try {
-        await runSync(store, { ...parsed, monthFirst: Boolean(body.monthFirst) }, { initial: true });
+        const config = { ...parsed, monthFirst: Boolean(body.monthFirst) };
+        if (preview) {
+          const { entries, opening, skipped, digest } = await readSheet(config);
+          const dates = entries.map(e => e.date).sort();
+          return json({ count: entries.length, first: dates[0], last: dates.at(-1),
+            opening, skipped: skipped.slice(0, 20), digest });
+        }
+        await runSync(store, config, { initial: true, previewDigest: body.digest });
       } catch (err) {
         if (err instanceof SheetError) return fail(err.message);
         throw err;
@@ -186,7 +207,8 @@ async function handle(request, context) {
 
     if (method === 'DELETE' && route === 'sheet') {
       await sync.running?.catch(() => {});
-      await store.syncSheet([], { sheet: null });
+      const previous = (await store.read()).entries.filter(e => e.source === 'sheet');
+      await store.syncSheet([], { sheet: null }, previous);
       sync.at = 0;
       sync.error = '';
       return json({ ledger: await snapshot(store) });

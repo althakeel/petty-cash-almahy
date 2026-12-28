@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import Icon from './Icon';
+import { formatAmount } from '@/lib/ledger';
 
 const TEMPLATE = 'التاريخ,الوصف,مدين (مستلم),دائن (مدفوع),للعلم فقط\n01/12/2026,استلام عهدة,1000,,\n02/12/2026,مصروفات مكتب,,150,\n';
 
@@ -14,7 +15,8 @@ function downloadTemplate() {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function SheetForm({ sheet, scriptUrl, serviceAccount, onConnect, onDisconnect, onClose }) {
+export function SheetForm({ sheet, scriptUrl, serviceAccount, onPreview, onConnect, onDisconnect, onClose }) {
+  const [preview, setPreview] = useState(null);
   const [url, setUrl] = useState(scriptUrl || sheet?.url || '');
   const [monthFirst, setMonthFirst] = useState(Boolean(sheet?.monthFirst));
   const [error, setError] = useState('');
@@ -27,7 +29,14 @@ export function SheetForm({ sheet, scriptUrl, serviceAccount, onConnect, onDisco
   }
 
   return (
-    <form noValidate onSubmit={(e) => { e.preventDefault(); run(() => onConnect({ url, monthFirst })); }}>
+    <form noValidate onChange={() => setPreview(null)} onSubmit={(e) => {
+      e.preventDefault();
+      run(async () => {
+        if (!preview || preview.skipped.length) return setPreview(await onPreview({ url, monthFirst }));
+        setPreview(null);
+        await onConnect({ url, monthFirst, digest: preview.digest });
+      });
+    }}>
       <div className="modal-head">
         <h2 id="sheetTitle">ربط Google Sheets</h2>
         <button type="button" className="icon-button" onClick={onClose} aria-label="إغلاق"><Icon name="close" /></button>
@@ -41,18 +50,24 @@ export function SheetForm({ sheet, scriptUrl, serviceAccount, onConnect, onDisco
       </ol>
       <label className="field">رابط Google Sheets
         <input className="ltr" type="url" inputMode="url" autoComplete="off" placeholder="https://docs.google.com/spreadsheets/d/..."
-          readOnly={Boolean(scriptUrl)} value={url} onChange={(e) => { setUrl(e.target.value); setError(''); }} />
+          disabled={busy} readOnly={Boolean(scriptUrl)} value={url} onChange={(e) => { setUrl(e.target.value); setError(''); }} />
       </label>
       <label className="field">صيغة التاريخ في الشيت
-        <select value={monthFirst ? 'mdy' : 'dmy'} onChange={(e) => setMonthFirst(e.target.value === 'mdy')}>
+        <select disabled={busy} value={monthFirst ? 'mdy' : 'dmy'} onChange={(e) => setMonthFirst(e.target.value === 'mdy')}>
           <option value="dmy">يوم/شهر/سنة</option>
           <option value="mdy">شهر/يوم/سنة</option>
         </select>
       </label>
       <button type="button" className="small template" onClick={downloadTemplate}><Icon name="download" size={14} /> تحميل نموذج للشيت</button>
+      {preview && <div role="status">
+        <p>{preview.count ? `${preview.count} عملية من ${preview.first} إلى ${preview.last}` : 'لا توجد عمليات مقروءة. ستظهر العمليات الجديدة بعد الربط والتحديث.'}</p>
+        {preview.opening != null && <p>سيتم تغيير الرصيد الافتتاحي إلى {formatAmount(preview.opening)}</p>}
+        {preview.skipped.length > 0 && <p className="warning">صفوف لم تُقرأ: {preview.skipped.join(', ')}</p>}
+        {sheet && <p>سيتم استبدال عمليات الشيت السابقة فقط. ستبقى العمليات اليدوية.</p>}
+      </div>}
       {error && <p className="warning" role="alert"><Icon name="alert" size={15} />{error}</p>}
       <div className="actions">
-        <button className="primary" type="submit" disabled={busy || !url.trim()}><Icon name="link" /> {busy ? 'جاري الربط…' : sheet ? 'تحديث الربط' : 'ربط'}</button>
+        <button className="primary" type="submit" disabled={busy || !url.trim()}><Icon name="link" /> {busy ? 'جارٍ التحميل…' : !preview || preview.skipped.length ? 'معاينة البيانات' : 'تأكيد الربط'}</button>
         <button type="button" onClick={onClose}>إلغاء</button>
         {sheet && <button type="button" className="danger" disabled={busy} onClick={() => run(onDisconnect)}>فصل الشيت</button>}
       </div>
