@@ -513,9 +513,10 @@ export default function LedgerApp() {
               <p className="hero-label">الرصيد الحالي (درهم)</p>
               <span className="balance-badge"><Icon name="wallet" size={20} /></span>
             </div>
-            <output className="big-number num">{show(ledger.balance)}</output>
+            <output translate="no" className="big-number num">{show(ledger.balance)}</output>
             <p className="last-entry"><Icon name="calendar" size={15} />
-              {last ? <> آخر عملية <span className="num">{formatDate(last.date)}</span></> : ' لا توجد عمليات بعد'}
+              <span key={last ? 'latest' : 'empty'}>{last ? 'آخر عملية' : 'لا توجد عمليات بعد'}</span>
+              {last && <span className="num">{formatDate(last.date)}</span>}
             </p>
           </div>
           <div className="stats">
@@ -525,7 +526,7 @@ export default function LedgerApp() {
                   <span className="stat-label">{s.label}</span>
                   <span className="stat-icon"><Icon name={s.icon} /></span>
                 </div>
-                <b className="num">{show(s.value)}</b>
+                <b translate="no" className="num">{show(s.value)}</b>
               </div>
             ))}
           </div>
@@ -624,7 +625,7 @@ export default function LedgerApp() {
           {status && (
             <div className="status" role="status">
               <span className="status-icon"><Icon name={loadError ? 'alert' : 'wallet'} size={26} /></span>
-              <p>{status}</p>
+              <p key={status}>{status}</p>
               {loadError && <button type="button" onClick={() => refresh(false)}>إعادة المحاولة</button>}
             </div>
           )}
