@@ -15,7 +15,7 @@ test('edit trigger sends only a refresh signal for the configured sheet and tab'
     } },
   });
   const edit = (id, gid) => notify({
-    source: { getId: () => id }, range: { getSheet: () => ({ getSheetId: () => gid }) },
+    source: { getId: () => id }, range: { getSheet: () => ({ getSheetId: () => gid }), getLastColumn: () => 1 },
   });
   edit('other', 0);
   edit('test', 2);

@@ -28,7 +28,7 @@ Until those values are set, data is kept locally in `data/ledger.json`. To move 
 2. Preview and confirm the connection under Google Sheets in the app.
 3. The first row should contain headers such as `التاريخ`, `الوصف`, `مدين`, `دائن`, and optionally `للعلم فقط`. A single `المبلغ` column with a `النوع` column also works.
 
-The visible dashboard checks the database every 3.5 seconds and checks Apps Script after about 12 seconds. A row described as `رصيد أول المدة` sets the opening balance. Fill in the date and amount for each transaction.
+The visible dashboard checks the database every 3.5 seconds and checks Apps Script after about 12 seconds. A row described as `رصيد أول المدة` sets the opening balance. In the standard main ledger, editing B–E with a description and a nonzero amount fills a blank A cell with the spreadsheet's local date. Enter the actual date for older transactions. Existing undated rows are left alone until edited.
 
 ### Quick Entry
 

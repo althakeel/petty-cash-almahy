@@ -12,6 +12,34 @@ const ctx = vm.createContext({
 vm.runInContext(readFileSync(new URL('../Code.gs', import.meta.url), 'utf8'), ctx);
 const parse = (...cells) => ctx.parseQuickEntry(cells, '2026-12-29');
 
+test('direct ledger edits stamp only complete undated rows and respect existing dates and formulas', () => {
+  const rows = [
+    ['A','B','C','D','E'], ['التاريخ','الوصف','مدين (مستلم)','دائن (مدفوع)','للعلم فقط'],
+    ['', 'Historical', 12], ['', 'Petrol', '', 50], ['', 'Cash', '١٠٠ درهم'],
+    ['2026-01-01', 'Old', 10], ['', 'Formula', 20], ['', 'Total', 180],
+    ['', 'Unfinished'], ['bad date', 'Test', 12],
+  ];
+  const tab = {
+    getLastRow: () => rows.length,
+    getRange: (r, c, count) => ({
+      getDisplayValues: () => rows.slice(r-1, r-1+count),
+      getValues: () => rows.slice(r-1, r-1+count),
+      isBlank: () => !rows[r-1][0], getFormula: () => r === 7 ? '=IF(...)' : '',
+      setValue: v => { rows[r-1][0] = v; }, getNote: () => '', setNote() {},
+    }),
+  };
+  const edit = col => ctx.dateLedgerEdit({
+    source: { getSpreadsheetTimeZone: () => 'Asia/Dubai' },
+    range: { getColumn: () => col, getLastColumn: () => col, getRow: () => 4, getLastRow: () => rows.length },
+  }, tab);
+  edit(1);
+  assert.equal(rows[3][0], '');
+  edit(2);
+  assert.deepEqual(rows.slice(2).map(row => row[0]),
+    ['', '2026-12-29', '2026-12-29', '2026-01-01', '', '', '', 'bad date']);
+  assert.equal(rowsToEntries(rows.slice(0, 6)).entries.length, 3);
+});
+
 test('recognizes single-cell Arabic and English and out-of-order fields', () => {
   assert.deepEqual({ ...parse('Paid 250 for petrol') }, {
     date: '2026-12-29', inferred: true, description: 'petrol', kind: 'out', amount: 250,

@@ -28,6 +28,8 @@ function notifyLedger(e) {
     if (String(edited.getSheetId()) !== props.getProperty("QUICK_ENTRY_GID")) return;
     const ledger = e.source.getSheets().find(s => String(s.getSheetId()) === tabId);
     if (!ledger || !processQuickEdit(e, edited, ledger)) return;
+  } else {
+    dateLedgerEdit(e, edited);
   }
   const response = UrlFetchApp.fetch("https://petty-cash-almahy.vercel.app/api/sheet/changed", {
     method: "post", followRedirects: false, muteHttpExceptions: true,
@@ -35,6 +37,38 @@ function notifyLedger(e) {
     contentType: "application/json", payload: "{}"
   });
   if (response.getResponseCode() !== 200) throw new Error("Ledger sync HTTP " + response.getResponseCode());
+}
+
+// Stamp the edited ledger rows once, before the app reads them. Never backfill
+// unrelated historical rows, replace a date formula, or undo a date-only edit.
+function dateLedgerEdit(e, tab) {
+  if (e.range.getLastColumn() < 2 || e.range.getColumn() > 5) return;
+  const last = Math.min(e.range.getLastRow(), tab.getLastRow());
+  if (last < 2) return;
+  const headers = tab.getRange(1, 1, Math.min(last, 15), 5).getDisplayValues();
+  let header;
+  try { header = quickHeader(headers); } catch { return; } // Custom layouts still sync.
+  const first = Math.max(header + 2, e.range.getRow());
+  if (first > last) return;
+  const day = Utilities.formatDate(new Date(), e.source.getSpreadsheetTimeZone(), "yyyy-MM-dd");
+  const rows = tab.getRange(first, 1, last - first + 1, 5).getValues();
+  let changed = false;
+  rows.forEach((row, offset) => {
+    if (row[0] !== "") return;
+    const desc = String(row[1]).trim();
+    if (!desc || /^(?:total|opening|closing balance|الإجمالي|الاجمالي|إجمالي|اجمالي|مجموع|المجموع|رصيد|الرصيد)/i.test(desc)) return;
+    const hasAmount = row.slice(2).some(value => {
+      const amount = quickDigits(value).replace(/AED|DHS?|درهم|د\.إ|[,\s]/gi, "");
+      return /^-?\d+(?:\.\d{1,2})?$/.test(amount) && Number(amount) !== 0;
+    });
+    if (!hasAmount) return;
+    const cell = tab.getRange(first + offset, 1);
+    if (!cell.isBlank() || cell.getFormula()) return;
+    cell.setValue(day);
+    if (!cell.getNote()) cell.setNote("Automatic entry date · تاريخ الإدخال التلقائي");
+    changed = true;
+  });
+  if (changed) SpreadsheetApp.flush();
 }
 
 // Run once in the editor. The existing notifyLedger trigger handles both tabs.
