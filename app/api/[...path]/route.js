@@ -1,14 +1,14 @@
 import { cookieName, session } from '@/lib/auth';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { getStore } from '@/lib/store';
 import { buildLedger, isDate, validateEntry } from '@/lib/ledger';
-import { diffEntries, parseSheetUrl, rowsToEntries, sheetLink } from '@/lib/sheet';
+import { diffEntries, parseSheetUrl, retainIncompleteRows, rowsToEntries, sheetLink } from '@/lib/sheet';
 import { fetchSheetRows, serviceAccountEmail, SheetError, scriptSheetUrl } from '@/lib/google';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const SYNC_INTERVAL = process.env.GOOGLE_APPS_SCRIPT_URL ? 60000 : 5000;
+const SYNC_INTERVAL = process.env.GOOGLE_APPS_SCRIPT_URL ? 12000 : 5000;
 const sync = globalThis.__pettyCashSync ?? (globalThis.__pettyCashSync = { at: 0, running: null, error: '' });
 
 const json = (body, status = 200) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -21,7 +21,8 @@ function present(store, data) {
     monthFirst: Boolean(data.sheet.monthFirst),
     count: data.sheet.count ?? 0,
     skipped: data.sheet.skipped ?? [],
-    syncedAt: sync.at || data.sheet.syncedAt || 0,
+    invalidDates: data.sheet.invalidDates ?? [],
+    syncedAt: Math.max(sync.at, data.sheet.syncedAt || 0),
     error: sync.error,
   } : null;
   return { ...data, sheet, storage: store.kind, serviceAccount: serviceAccountEmail(), scriptUrl: scriptSheetUrl() };
@@ -54,7 +55,7 @@ async function readSheet(config) {
   const result = rowsToEntries(rows, { monthFirst: config.monthFirst });
   if (result.error) throw new SheetError(result.error);
 
-  const digest = createHash('sha1').update(JSON.stringify([result.entries, result.opening, result.skipped])).digest('hex');
+  const digest = createHash('sha1').update(JSON.stringify([result.entries, result.opening, result.skipped, result.invalidDates])).digest('hex');
   return { ...result, digest };
 }
 
@@ -64,20 +65,22 @@ async function syncSheet(store, config, { initial = false, previewDigest } = {})
   if (initial && previewDigest !== digest) throw new SheetError('تغيرت بيانات الشيت. أعد المعاينة قبل الربط.');
   const data = await store.read();
   if (!initial && (data.sheet?.id !== config.id || data.sheet.gid !== config.gid)) return;
-  if (!result.entries.length && data.entries.some(e => e.source === 'sheet')) {
+  const before = data.entries.filter(e => e.source === 'sheet');
+  if (!initial && result.skipped.length) result.entries = retainIncompleteRows(result, before);
+  if (!result.entries.length && before.length) {
     throw new SheetError('لا توجد عمليات مقروءة في الشيت. تم الاحتفاظ بالعمليات السابقة.');
   }
-  if (result.skipped.length) {
+  if (initial && result.skipped.length) {
     throw new SheetError('تعذر قراءة صفوف الشيت: ' + result.skipped.slice(0, 20).join(', '));
   }
   sync.at = Date.now();
   sync.error = '';
   if (!initial && data.sheet.digest === digest) return;
 
-  const before = data.entries.filter((e) => e.source === 'sheet');
   const sheet = {
     id: config.id, gid: config.gid, monthFirst: Boolean(config.monthFirst),
     digest, count: result.entries.length, skipped: result.skipped.slice(0, 20), syncedAt: sync.at,
+    invalidDates: result.invalidDates.slice(0, 20),
   };
   const update = { sheet };
   if (result.opening != null && validOpening(result.opening)) update.opening = result.opening;
@@ -90,6 +93,7 @@ async function syncSheet(store, config, { initial = false, previewDigest } = {})
   if (update.opening != null && update.opening !== data.opening) {
     await store.addEvent(makeEvent(next, 'opening', { amount: update.opening, source: 'sheet' }, data.opening, changes.length));
   }
+  await store.notifySheetChange?.();
 }
 
 function runSync(store, config, options) {
@@ -99,10 +103,13 @@ function runSync(store, config, options) {
   return task;
 }
 
-async function autoSync(store) {
-  const { sheet } = await store.read();
-  if (!sheet) return;
-  if (sync.running) return sync.running.catch(() => {});
+async function autoSync(store, sheet) {
+  if (!sheet) return false;
+  if (sheet.syncedAt > sync.at) {
+    sync.at = sheet.syncedAt;
+    sync.error = '';
+  }
+  if (sync.running) { await sync.running.catch(() => {}); return true; }
   if (Date.now() - sync.at < SYNC_INTERVAL) return;
   try {
     await runSync(store, sheet);
@@ -111,6 +118,7 @@ async function autoSync(store) {
     sync.error = err instanceof SheetError ? err.message : 'تعذر تحديث بيانات الشيت.';
     if (!(err instanceof SheetError)) console.error(err);
   }
+  return true;
 }
 
 function sanitizeBackup(data) {
@@ -149,10 +157,21 @@ function sanitizeBackup(data) {
 
 async function handle(request, context) {
   try {
-    if (!await session(request.cookies.get(cookieName)?.value)) return fail('يرجى تسجيل الدخول.', 401);
     const { path } = await context.params;
     const route = path.join('/');
     const method = request.method;
+    if (method === 'POST' && route === 'sheet/changed') {
+      const secret = process.env.GOOGLE_APPS_SCRIPT_SECRET;
+      const supplied = Buffer.from(request.headers.get('x-sheet-secret') || '');
+      if (!secret || !scriptSheetUrl() || supplied.length !== Buffer.byteLength(secret)
+        || !timingSafeEqual(supplied, Buffer.from(secret))) return fail('Unauthorized', 401);
+      const store = await getStore();
+      const { sheet } = await store.read();
+      if (!sheet || sheetLink(sheet) !== scriptSheetUrl()) return fail('Sheet not linked', 409);
+      await runSync(store, sheet);
+      return json({ ok: true });
+    }
+    if (!await session(request.cookies.get(cookieName)?.value)) return fail('يرجى تسجيل الدخول.', 401);
 
     if (method !== 'GET') {
       const origin = request.headers.get('origin');
@@ -162,8 +181,9 @@ async function handle(request, context) {
     const store = await getStore();
     if (method === 'GET') {
       if (route !== 'ledger') return fail('غير موجود.', 404);
-      await autoSync(store);
-      return json(await snapshot(store));
+      const current = await store.read();
+      const checked = await autoSync(store, current.sheet);
+      return json(checked ? await snapshot(store) : present(store, current));
     }
 
     let body = {};

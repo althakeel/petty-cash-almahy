@@ -298,15 +298,43 @@ export default function LedgerApp({ expires }) {
   useEffect(() => {
     if (!ready) return undefined;
     let busy = false;
+    let stopped = false;
+    let pending = false;
+    let disconnect;
     const sync = async () => {
-      if (busy || document.visibilityState !== 'visible') return;
+      if (stopped || document.visibilityState !== 'visible') return;
+      if (busy) { pending = true; return; }
       busy = true;
       await refresh(true);
       busy = false;
+      if (pending) { pending = false; sync(); }
     };
-    const timer = setInterval(sync, sheetLinked ? 6000 : 15000);
+    if (sheetLinked && process.env.NEXT_PUBLIC_LEDGER_REALTIME === 'true' &&
+      process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY) {
+      import('@supabase/supabase-js').then(({ createClient }) => {
+        if (stopped) return;
+        const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
+          { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
+        let last = 0;
+        const channel = db.channel('ledger-refresh').on('broadcast', { event: 'changed' }, () => {
+          // A broadcast is only a hint. All data still comes from the authenticated API.
+          if (Date.now() - last < 1000) return;
+          last = Date.now();
+          sync();
+        }).subscribe();
+        disconnect = () => db.removeChannel(channel);
+      }).catch(() => {});
+    }
+    const timer = setInterval(() => { if (!busy) sync(); }, sheetLinked ? 3500 : 15000);
     window.addEventListener('focus', sync);
-    return () => { clearInterval(timer); window.removeEventListener('focus', sync); };
+    document.addEventListener('visibilitychange', sync);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+      window.removeEventListener('focus', sync);
+      document.removeEventListener('visibilitychange', sync);
+      disconnect?.();
+    };
   }, [ready, sheetLinked, refresh]);
 
   const mutate = useCallback(async (method, url, body, undo) => {
@@ -403,7 +431,7 @@ export default function LedgerApp({ expires }) {
       result.ledger.events.forEach((e) => known.current.add(e.id));
       setData(result.ledger);
       fresh.slice(0, 3).reverse().forEach((event) => toast({ event }));
-      if (!fresh.length && !result.ledger.sheet?.error) toast({ message: tr("البيانات محدثة مع الشيت.") });
+      if (!fresh.length && !result.ledger.sheet?.error && !result.ledger.sheet?.skipped?.length) toast({ message: tr("البيانات محدثة مع الشيت.") });
     } catch (err) {
       toast({ message: err.message });
     } finally {

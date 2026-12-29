@@ -7,6 +7,31 @@ function doGet() {
   return jsonResponse({ status: "success", message: "Almahy Petty Cash API is running" });
 }
 
+// Run once from the Apps Script editor, and again after switching workbooks.
+function installLedgerSync() {
+  const props = PropertiesService.getScriptProperties();
+  const id = props.getProperty("GOOGLE_SHEET_URL").match(/\/spreadsheets\/d\/([\w-]+)/)[1];
+  if (!props.getProperty("GOOGLE_APPS_SCRIPT_SECRET")) throw new Error("Missing sync secret");
+  const old = ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === "notifyLedger");
+  ScriptApp.newTrigger("notifyLedger").forSpreadsheet(id).onEdit().create();
+  old.forEach(t => ScriptApp.deleteTrigger(t));
+}
+
+function notifyLedger(e) {
+  const props = PropertiesService.getScriptProperties();
+  const url = props.getProperty("GOOGLE_SHEET_URL");
+  const gid = (url.match(/[?#&]gid=(\d+)/) || [])[1];
+  if (e.source.getId() !== url.match(/\/spreadsheets\/d\/([\w-]+)/)[1]) return;
+  const tabId = gid || String(e.source.getSheets()[0].getSheetId());
+  if (String(e.range.getSheet().getSheetId()) !== tabId) return;
+  const response = UrlFetchApp.fetch("https://petty-cash-almahy.vercel.app/api/sheet/changed", {
+    method: "post", followRedirects: false, muteHttpExceptions: true,
+    headers: { "X-Sheet-Secret": props.getProperty("GOOGLE_APPS_SCRIPT_SECRET") },
+    contentType: "application/json", payload: "{}"
+  });
+  if (response.getResponseCode() !== 200) throw new Error("Ledger sync HTTP " + response.getResponseCode());
+}
+
 function doPost(e) {
   try {
     const props = PropertiesService.getScriptProperties();

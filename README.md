@@ -24,11 +24,19 @@ Until those values are set, data is kept locally in `data/ledger.json`. To move 
 
 ## Connect Google Sheets
 
-1. Share the sheet as "Anyone with the link" with viewer access.
-2. In the app, click «ربط Google Sheets» and paste the link of the tab you want.
+1. Keep the spreadsheet private. Set the same `GOOGLE_SHEET_URL` and `GOOGLE_APPS_SCRIPT_SECRET` in Script Properties and server environment variables. Set the server's `GOOGLE_APPS_SCRIPT_URL` to the web app URL ending in /exec.
+2. Preview and confirm the connection under Google Sheets in the app.
 3. The first row should contain headers such as `التاريخ`, `الوصف`, `مدين`, `دائن`, and optionally `للعلم فقط`. A single `المبلغ` column with a `النوع` column also works.
 
-The app checks the sheet every few seconds while it is open. A row described as `رصيد أول المدة` sets the opening balance.
+The visible dashboard checks the database every 3.5 seconds and checks Apps Script after about 12 seconds. A row described as `رصيد أول المدة` sets the opening balance. Fill in the date and amount for each transaction.
+
+### Edit notifications
+
+1. Deploy the app with the same sheet settings. Verify the fixed HTTPS target in Code.gs matches your production domain before installing the trigger.
+2. In Apps Script, save Code.gs, select `installLedgerSync`, click Run and authorize it once. Repeat after changing workbooks. Only the trigger needs updating when doPost is unchanged.
+3. For instant dashboard notifications, first apply the restrictive supabase/schema.sql, then set NEXT_PUBLIC_LEDGER_REALTIME=true and NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY in the app environment and rebuild. Keep SUPABASE_SECRET_KEY server-only. The public channel carries no ledger values and only triggers a fresh authenticated read.
+
+Manual edits trigger an import even with the app closed. Polling also handles missed notifications, formula recalculations and programmatic edits while a dashboard is visible. Manually refresh if needed.
 
 For a private sheet, set `GOOGLE_SERVICE_ACCOUNT_EMAIL` and `GOOGLE_PRIVATE_KEY` in `.env.local` and share the sheet with that email.
 

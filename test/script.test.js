@@ -4,6 +4,28 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { fetchSheetRows, SheetError } from '../lib/google.js';
 
+test('edit trigger sends only a refresh signal for the configured sheet and tab', () => {
+  const sent = [];
+  const notify = vm.runInNewContext(readFileSync(new URL('../Code.gs', import.meta.url), 'utf8') + '\nnotifyLedger', {
+    PropertiesService: { getScriptProperties: () => ({ getProperty: key =>
+      key === 'GOOGLE_SHEET_URL' ? 'https://docs.google.com/spreadsheets/d/test/edit#gid=0' : 'mock' }) },
+    UrlFetchApp: { fetch: (url, options) => {
+      sent.push({ url, options });
+      return { getResponseCode: () => 200 };
+    } },
+  });
+  const edit = (id, gid) => notify({
+    source: { getId: () => id }, range: { getSheet: () => ({ getSheetId: () => gid }) },
+  });
+  edit('other', 0);
+  edit('test', 2);
+  edit('test', 0);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].options.payload, '{}');
+  assert.equal(sent[0].options.headers['X-Sheet-Secret'], 'mock');
+  assert.equal(sent[0].options.followRedirects, false);
+});
+
 test('Apps Script only returns the configured tab with the shared secret', async (t) => {
   const id = 'abcdefghijklmnopqrstuv';
   const config = {

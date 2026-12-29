@@ -1,6 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { diffEntries, parseCsv, parseSheetDate, parseSheetUrl, rowsToEntries } from '../lib/sheet.js';
+import { diffEntries, parseCsv, parseSheetDate, parseSheetUrl, retainIncompleteRows, rowsToEntries } from '../lib/sheet.js';
+
+test('a missing date does not block other rows or remove a previously imported payment', () => {
+  const rows = [['Date', 'Description', 'Cash in', 'Cash out'],
+    ['29/12/2026', 'Fare', '', 23], ['29/12/2026', 'Deposit', 100]];
+  const previous = rowsToEntries(rows).entries;
+  rows[1][0] = '';
+  rows.push(['29/12/2026', 'Fuel', '', 50]);
+  const partial = rowsToEntries(rows);
+  assert.deepEqual(partial.invalidDates, [2]);
+  assert.equal(retainIncompleteRows(partial, []).length, 2);
+  const kept = retainIncompleteRows(partial, previous);
+  assert.deepEqual(diffEntries(previous, kept).map(c => c.action), ['add']);
+  rows[1][0] = '29/12/2026';
+  const fixed = rowsToEntries(rows);
+  assert.deepEqual(fixed.skipped, []);
+  assert.equal(retainIncompleteRows(fixed, kept).length, 3);
+  assert.deepEqual(diffEntries(kept, fixed.entries), []);
+});
 
 test('parses sheet links', () => {
   const id = '1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789';

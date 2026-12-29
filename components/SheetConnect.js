@@ -88,6 +88,8 @@ export function SheetStatus({ sheet, ready, syncing, onOpen, onSync }) {
     );
   }
   const time = sheet.syncedAt ? new Date(sheet.syncedAt).toLocaleTimeString(en ? 'en-GB' : 'ar-EG-u-nu-latn', { timeStyle: 'short', hourCycle: 'h23' }) : '';
+  const dates = sheet.invalidDates || [];
+  const other = sheet.skipped.filter(row => !dates.includes(row));
   return (
     <div className={`sheet-box ${sheet.error ? 'has-error' : ''}`}>
       <div className="sheet-head">
@@ -100,8 +102,11 @@ export function SheetStatus({ sheet, ready, syncing, onOpen, onSync }) {
         {time && <span dir="auto"><span>{tr("آخر تحديث")}</span><time dir="ltr" translate="no">{time}</time></span>}
       </p>
       {sheet.error && <p className="warning"><Icon name="alert" size={14} />{tr(sheet.error)}</p>}
-      {sheet.skipped.length > 0 && (
-        <p className="warning"><Icon name="alert" size={14} />{tr("صفوف لم تُقرأ:")} <span className="num">{sheet.skipped.join(', ')}</span></p>
+      {dates.length > 0 && (
+        <p className="warning"><Icon name="alert" size={14} />{tr("أدخل تاريخاً صحيحاً في الصفوف:")} <bdi>{dates.join(', ')}</bdi></p>
+      )}
+      {other.length > 0 && (
+        <p className="warning"><Icon name="alert" size={14} />{tr("صفوف لم تُقرأ:")} <span className="num">{other.join(', ')}</span></p>
       )}
       <div className="sheet-actions">
         <button type="button" className="small" disabled={syncing} onClick={onSync}><Icon name="refresh" size={14} /><span>{tr("تحديث")}</span></button>
