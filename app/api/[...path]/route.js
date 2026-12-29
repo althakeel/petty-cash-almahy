@@ -52,7 +52,8 @@ async function logEvent(store, action, subject, previous) {
 
 async function readSheet(config) {
   const rows = await fetchSheetRows(config);
-  const result = rowsToEntries(rows, { monthFirst: config.monthFirst });
+  const firstRow = scriptSheetUrl() === sheetLink(config) ? process.env.GOOGLE_SHEET_FIRST_ROW || undefined : undefined;
+  const result = rowsToEntries(rows, { monthFirst: config.monthFirst, firstRow });
   if (result.error) throw new SheetError(result.error);
 
   const digest = createHash('sha1').update(JSON.stringify([result.entries, result.opening, result.skipped, result.invalidDates])).digest('hex');

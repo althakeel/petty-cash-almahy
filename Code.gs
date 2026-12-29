@@ -7,10 +7,58 @@ function doGet() {
   return jsonResponse({ status: "success", message: "Almahy Petty Cash API is running" });
 }
 
-// Run once from the Apps Script editor, and again after switching workbooks.
+// Run in the existing project so the deployed reader keeps its URL and secret.
+function connectAlmahyLedger() {
+  configureAlmahyLedger_(true);
+}
+
+function connectAlmahyReadOnly() {
+  configureAlmahyLedger_(false);
+}
+
+function configureAlmahyLedger_(enableEdits) {
+  const id = "17b11uxEU_RRSr01oUdgq3HinADtQ3BtjfS-lQT2kZ-8";
+  const gid = 1870433797;
+  const props = PropertiesService.getScriptProperties();
+  if (!props.getProperty("GOOGLE_APPS_SCRIPT_SECRET")) throw new Error("Missing sync secret");
+  const book = SpreadsheetApp.openById(id);
+  const ledger = book.getSheets().find(s => s.getSheetId() === gid);
+  if (!ledger) throw new Error("Ledger tab missing");
+  quickHeader(ledger.getRange(1, 1, 15, 6).getDisplayValues());
+  const url = "https://docs.google.com/spreadsheets/d/" + id + "/edit?gid=" + gid;
+  const previous = props.getProperty("GOOGLE_SHEET_URL");
+  if (!enableEdits) {
+    props.setProperties({ GOOGLE_SHEET_URL: url, LEDGER_READ_ONLY: "true" });
+    return;
+  }
+  const quick = book.getSheetByName("Quick Entry");
+  if (quick && (!previous || !previous.includes("/d/" + id + "/") ||
+      props.getProperty("QUICK_ENTRY_GID") !== String(quick.getSheetId()))) {
+    throw new Error("Review the existing Quick Entry tab before switching");
+  }
+  props.setProperty("GOOGLE_SHEET_URL", url);
+  try {
+    setupQuickEntry();
+    props.deleteProperty("LEDGER_READ_ONLY");
+  } catch (error) {
+    if (previous) {
+      props.setProperty("GOOGLE_SHEET_URL", previous);
+      installLedgerSync();
+    } else {
+      props.deleteProperty("GOOGLE_SHEET_URL");
+    }
+    throw error;
+  }
+}
+
+// First-time setup uses connectAlmahyLedger. This function reinstalls the trigger.
 function installLedgerSync() {
   const props = PropertiesService.getScriptProperties();
-  const id = props.getProperty("GOOGLE_SHEET_URL").match(/\/spreadsheets\/d\/([\w-]+)/)[1];
+  const url = props.getProperty("GOOGLE_SHEET_URL");
+  if (!url) return connectAlmahyLedger();
+  const match = url.match(/\/spreadsheets\/d\/([\w-]+)/);
+  if (!match) throw new Error("Invalid GOOGLE_SHEET_URL. Run connectAlmahyLedger.");
+  const id = match[1];
   if (!props.getProperty("GOOGLE_APPS_SCRIPT_SECRET")) throw new Error("Missing sync secret");
   const old = ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === "notifyLedger");
   ScriptApp.newTrigger("notifyLedger").forSpreadsheet(id).onEdit().create();
@@ -20,6 +68,7 @@ function installLedgerSync() {
 function notifyLedger(e) {
   const props = PropertiesService.getScriptProperties();
   const url = props.getProperty("GOOGLE_SHEET_URL");
+  if (!url || props.getProperty("LEDGER_READ_ONLY") === "true") return;
   const gid = (url.match(/[?#&]gid=(\d+)/) || [])[1];
   if (e.source.getId() !== url.match(/\/spreadsheets\/d\/([\w-]+)/)[1]) return;
   const tabId = gid || String(e.source.getSheets()[0].getSheetId());
@@ -42,27 +91,31 @@ function notifyLedger(e) {
 // Stamp the edited ledger rows once, before the app reads them. Never backfill
 // unrelated historical rows, replace a date formula, or undo a date-only edit.
 function dateLedgerEdit(e, tab) {
-  if (e.range.getLastColumn() < 2 || e.range.getColumn() > 5) return;
+  if (e.range.getLastColumn() < 2 || e.range.getColumn() > 6) return;
   const last = Math.min(e.range.getLastRow(), tab.getLastRow());
   if (last < 2) return;
-  const headers = tab.getRange(1, 1, Math.min(last, 15), 5).getDisplayValues();
+  const headers = tab.getRange(1, 1, Math.min(last, 15), 6).getDisplayValues();
   let header;
   try { header = quickHeader(headers); } catch { return; } // Custom layouts still sync.
+  const layout = ledgerColumns(headers[header]);
+  if (![layout.desc, layout.paid, layout.received, layout.memo].some(i =>
+    i != null && e.range.getColumn() <= i + 1 && e.range.getLastColumn() >= i + 1)) return;
   const first = Math.max(header + 2, e.range.getRow());
   if (first > last) return;
   const day = Utilities.formatDate(new Date(), e.source.getSpreadsheetTimeZone(), "yyyy-MM-dd");
-  const rows = tab.getRange(first, 1, last - first + 1, 5).getValues();
+  const rows = tab.getRange(first, 1, last - first + 1, layout.width).getValues();
   let changed = false;
   rows.forEach((row, offset) => {
-    if (row[0] !== "") return;
-    const desc = String(row[1]).trim();
+    if (row[layout.date] !== "") return;
+    const desc = String(row[layout.desc]).trim();
     if (!desc || /^(?:total|opening|closing balance|الإجمالي|الاجمالي|إجمالي|اجمالي|مجموع|المجموع|رصيد|الرصيد)/i.test(desc)) return;
-    const hasAmount = row.slice(2).some(value => {
+    const hasAmount = [layout.received, layout.paid, layout.memo].some(i => {
+      const value = row[i];
       const amount = quickDigits(value).replace(/AED|DHS?|درهم|د\.إ|[,\s]/gi, "");
       return /^-?\d+(?:\.\d{1,2})?$/.test(amount) && Number(amount) !== 0;
     });
     if (!hasAmount) return;
-    const cell = tab.getRange(first + offset, 1);
+    const cell = tab.getRange(first + offset, layout.date + 1);
     if (!cell.isBlank() || cell.getFormula()) return;
     cell.setValue(day);
     if (!cell.getNote()) cell.setNote("Automatic entry date · تاريخ الإدخال التلقائي");
@@ -106,14 +159,23 @@ function setupQuickEntry() {
   props.setProperty("QUICK_ENTRY_GID", String(input.getSheetId()));
 }
 
-function quickHeader(rows) {
-  const index = rows.slice(0, 15).findIndex(row => {
-    const h = row.map(v => String(v).trim().toLowerCase());
-    return /^(التاريخ|تاريخ|date)$/.test(h[0]) && /^(الوصف|البيان|description)$/.test(h[1])
+function ledgerColumns(row) {
+  const h = row.map(v => String(v).trim().toLowerCase());
+  if (h[1] === "التاريخ" && h[2] === "الرصيد" && h[3] === "المبلغ المدفوع"
+    && h[4] === "المبلغ المستلم" && h[5] === "الوصف") {
+    return { date: 1, desc: 5, received: 4, paid: 3, width: 6 };
+  }
+  if (/^(التاريخ|تاريخ|date)$/.test(h[0]) && /^(الوصف|البيان|description)$/.test(h[1])
       && /^(مدين|مستلم|received|cash in|debit)(\s|$)/.test(h[2])
-      && /^(دائن|مدفوع|paid|cash out|credit)(\s|$)/.test(h[3]);
-  });
-  if (index < 0) throw new Error("Expected Date, Description, Received, Paid in ledger columns A–D");
+      && /^(دائن|مدفوع|paid|cash out|credit)(\s|$)/.test(h[3])) {
+    return { date: 0, desc: 1, received: 2, paid: 3, memo: 4, width: 5 };
+  }
+  return null;
+}
+
+function quickHeader(rows) {
+  const index = rows.slice(0, 15).findIndex(ledgerColumns);
+  if (index < 0) throw new Error("Unrecognized ledger headings");
   return index;
 }
 
@@ -188,7 +250,10 @@ function processQuickEdit(e, input, ledger) {
     const zone = e.source.getSpreadsheetTimeZone();
     const today = Utilities.formatDate(new Date(), zone, "yyyy-MM-dd");
     const rows = ledger.getDataRange().getValues();
-    const existing = rows.slice(quickHeader(rows) + 1);
+    const header = quickHeader(rows);
+    const layout = ledgerColumns(rows[header]);
+    const order = [layout.date, layout.desc, layout.received, layout.paid];
+    const existing = rows.slice(header + 1).map(row => order.map(i => row[i]));
     let changed = false;
     const last = Math.min(e.range.getLastRow(), input.getLastRow());
     for (let r = first; r <= last; r++) {
@@ -213,7 +278,9 @@ function processQuickEdit(e, input, ledger) {
         status.setBackground("#fff1c7");
         continue;
       }
-      ledger.appendRow(entry);
+      const target = Array(Math.max(...order) + 1).fill("");
+      order.forEach((column, i) => { target[column] = entry[i]; });
+      ledger.appendRow(target);
       existing.push(entry);
       changed = true;
       const message = item.inferred ? "Posted · Date inferred / تم استخدام تاريخ الإدخال" : "Posted · تم التسجيل";

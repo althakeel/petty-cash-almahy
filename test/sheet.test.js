@@ -2,6 +2,21 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { diffEntries, parseCsv, parseSheetDate, parseSheetUrl, retainIncompleteRows, rowsToEntries } from '../lib/sheet.js';
 
+test('Arabic ledger can start after a numeric balance without renumbering source rows', () => {
+  const rows = [[], [], ['', 'التاريخ ', 'الرصيد ', 'المبلغ المدفوع ', ' المبلغ المستلم ', 'الوصف '],
+    ['', '', 123.45, '', 123.45, 'Historical'],
+    ['', '28.09.2026', 143.45, '', 20, 'Deposit'],
+    ['', '29.09.2026', 140.45, 3, '', 'Taxi'],
+    ['', '', 140.45, '', '', 'الرصيد']];
+  const result = rowsToEntries(rows, { firstRow: '5' });
+  assert.equal(result.opening, 12345);
+  assert.deepEqual(result.entries.map(e => [e.kind, e.amount, e.createdAt]), [['in', 2000, 4], ['out', 300, 5]]);
+  assert.deepEqual(result.skipped, []);
+  assert.deepEqual(rowsToEntries(rows).invalidDates, [4]);
+  rows[3][2] = '';
+  assert.ok(rowsToEntries(rows, { firstRow: 5 }).error);
+});
+
 test('a missing date does not block other rows or remove a previously imported payment', () => {
   const rows = [['Date', 'Description', 'Cash in', 'Cash out'],
     ['29/12/2026', 'Fare', '', 23], ['29/12/2026', 'Deposit', 100]];

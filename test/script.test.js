@@ -4,6 +4,30 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { fetchSheetRows, SheetError } from '../lib/google.js';
 
+test('read-only setup validates headers and ignores edits without creating a tab or trigger', () => {
+  const values = { GOOGLE_APPS_SCRIPT_SECRET: 'mock' };
+  const ctx = vm.createContext({
+    PropertiesService: { getScriptProperties: () => ({
+      getProperty: key => values[key], setProperties: data => Object.assign(values, data),
+    }) },
+    SpreadsheetApp: { openById: () => ({ getSheets: () => [{
+      getSheetId: () => 1870433797,
+      getRange: () => ({ getDisplayValues: () => [['Date', 'Description', 'Received', 'Paid']] }),
+    }] }) },
+  });
+  vm.runInContext(readFileSync(new URL('../Code.gs', import.meta.url), 'utf8'), ctx);
+  ctx.connectAlmahyReadOnly();
+  assert.match(values.GOOGLE_SHEET_URL, /gid=1870433797$/);
+  ctx.notifyLedger({});
+});
+
+test('first trigger installation starts setup and checks the secret before accessing Sheets', () => {
+  const install = vm.runInNewContext(readFileSync(new URL('../Code.gs', import.meta.url), 'utf8') + '\ninstallLedgerSync', {
+    PropertiesService: { getScriptProperties: () => ({ getProperty: () => null }) },
+  });
+  assert.throws(install, /Missing sync secret/);
+});
+
 test('edit trigger sends only a refresh signal for the configured sheet and tab', () => {
   const sent = [];
   const notify = vm.runInNewContext(readFileSync(new URL('../Code.gs', import.meta.url), 'utf8') + '\nnotifyLedger', {

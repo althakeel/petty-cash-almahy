@@ -12,6 +12,36 @@ const ctx = vm.createContext({
 vm.runInContext(readFileSync(new URL('../Code.gs', import.meta.url), 'utf8'), ctx);
 const parse = (...cells) => ctx.parseQuickEntry(cells, '2026-12-29');
 
+test('Arabic B–F ledger preserves the balance column and maps Quick Entry to paid and received', () => {
+  const rows = [['', 'التاريخ ', 'الرصيد ', 'المبلغ المدفوع ', ' المبلغ المستلم ', 'الوصف '],
+    ['', '', 400, 20, '', 'Fare']];
+  const ledger = {
+    getDataRange: () => ({ getValues: () => rows }),
+    appendRow: row => rows.push(Array.from(row)),
+    getLastRow: () => rows.length,
+    getRange: (r, c) => ({
+      getDisplayValues: () => rows, getValues: () => rows.slice(r - 1),
+      isBlank: () => rows[r - 1][c - 1] === '', getFormula: () => '', getNote: () => 'note',
+      setValue: value => { rows[r - 1][c - 1] = value; },
+    }),
+  };
+  const event = { source: { getSpreadsheetTimeZone: () => 'Asia/Dubai' },
+    range: { getRow: () => 2, getLastRow: () => 2, getColumn: () => 4, getLastColumn: () => 4 } };
+  ctx.dateLedgerEdit(event, ledger);
+  assert.deepEqual(rows[1], ['', '2026-12-29', 400, 20, '', 'Fare']);
+  const post = text => ctx.processQuickEdit(event, {
+    getLastRow: () => 2, getRange: () => ({
+      getDisplayValues: () => [[text, '', '', '', '', '']], setValues() {}, setBackground() {},
+    }),
+  }, ledger);
+  assert.equal(post('Paid 20 Fare'), false);
+  assert.equal(post('Received 100 cash'), true);
+  assert.equal(post('Paid 30 petrol'), true);
+  assert.deepEqual(rows[2], ['', '2026-12-29', '', '', 100, 'cash']);
+  assert.deepEqual(rows[3], ['', '2026-12-29', '', 30, '', 'petrol']);
+  assert.deepEqual(rowsToEntries(rows).entries.map(e => e.kind), ['out', 'in', 'out']);
+});
+
 test('direct ledger edits stamp only complete undated rows and respect existing dates and formulas', () => {
   const rows = [
     ['A','B','C','D','E'], ['التاريخ','الوصف','مدين (مستلم)','دائن (مدفوع)','للعلم فقط'],
