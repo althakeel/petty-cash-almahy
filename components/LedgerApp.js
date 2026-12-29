@@ -1,5 +1,7 @@
 'use client';
 
+import { useLanguage, LanguageSwitch } from './Language';
+
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ACTIONS, KINDS, buildLedger, filterRows, formatAmount, formatDate, monthLabel,
@@ -28,6 +30,7 @@ async function api(method, url, body) {
   } catch {
     throw new Error('تعذر الاتصال بالخادم. تأكد أن التطبيق يعمل.');
   }
+  if (res.status === 401) window.location.replace('/');
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'لم يتم الحفظ. حاول مرة أخرى.');
   return data;
@@ -44,37 +47,39 @@ function download(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function whatsappLink(e) {
+function whatsappLink(e, tr) {
   const lines = [
-    TITLE,
-    `${ACTIONS[e.action] || 'حركة'}${KINDS[e.kind] ? ' — ' + KINDS[e.kind] : ''}`,
-    `المبلغ: ${formatAmount(e.amount)} درهم`,
+    tr(TITLE),
+    `${tr(ACTIONS[e.action]) || tr("حركة")}${tr(KINDS[e.kind]) ? ' — ' + tr(KINDS[e.kind]) : ''}`,
+    tr("المبلغ: {} درهم", formatAmount(e.amount)),
     e.description,
-    e.date ? `التاريخ: ${formatDate(e.date)}` : '',
-    `الرصيد بعد العملية: ${formatAmount(e.balance)} درهم`,
+    e.date ? tr("التاريخ: {}", formatDate(e.date)) : '',
+    tr("الرصيد بعد العملية: {} درهم", formatAmount(e.balance)),
   ].filter(Boolean);
   return `https://wa.me/?text=${encodeURIComponent(lines.join('\n'))}`;
 }
 
 function WhatsApp({ event }) {
+  const { tr } = useLanguage();
   return (
-    <a className="button whatsapp" target="_blank" rel="noopener noreferrer" href={whatsappLink(event)}>
-      <Icon name="chat" size={16} /> إرسال واتساب
+    <a className="button whatsapp" target="_blank" rel="noopener noreferrer" href={whatsappLink(event, tr)}>
+      <Icon name="chat" size={16} /> {tr("إرسال واتساب")}
     </a>
   );
 }
 
 function EventBody({ event }) {
+  const { tr } = useLanguage();
   return (
     <>
-      <span className="event-title">{ACTIONS[event.action] || 'حركة'}{event.source === 'sheet' && <span className="pill sheet">Google Sheets</span>}</span>
+      <span className="event-title">{tr(ACTIONS[event.action]) || tr("حركة")}{event.source === 'sheet' && <span className="pill sheet">Google Sheets</span>}</span>
       <span className="event-line">
-        {KINDS[event.kind] && <span className={`pill ${event.kind}`}>{KINDS[event.kind]}</span>}
+        {tr(KINDS[event.kind]) && <span className={`pill ${event.kind}`}>{tr(KINDS[event.kind])}</span>}
         <Num value={event.amount} className="strong" />
-        {event.previous != null && <small>كان <Num value={event.previous} /></small>}
+        {event.previous != null && <small>{tr("كان")} <Num value={event.previous} /></small>}
       </span>
       {event.description && <span className="event-desc">{event.description}</span>}
-      <span className="event-after">الرصيد بعدها <Num value={event.balance} /></span>
+      <span className="event-after">{tr("الرصيد بعدها")} <Num value={event.balance} /></span>
     </>
   );
 }
@@ -98,6 +103,7 @@ function Modal({ open, onClose, labelledBy, children }) {
 }
 
 function EntryForm({ entry, data, balance, onSave, onDelete, onClose }) {
+  const { tr } = useLanguage();
   const [form, setForm] = useState(() => ({
     kind: entry?.kind || 'out',
     amount: entry ? formatAmount(entry.amount) : '',
@@ -115,11 +121,11 @@ function EntryForm({ entry, data, balance, onSave, onDelete, onClose }) {
   const duplicate = valid && data.entries.find((e) =>
     e.id !== entry?.id && e.kind === form.kind && e.amount === amount && e.date === form.date);
   const warnings = [];
-  if (after < 0) warnings.push('الرصيد هيبقى بالسالب.');
+  if (after < 0) warnings.push(tr("الرصيد هيبقى بالسالب."));
   if (data.startDate && form.date && form.date < data.startDate) {
-    warnings.push(`التاريخ قبل بداية الدفتر (${formatDate(data.startDate)})، وممكن تكون العملية محسوبة في رصيد أول المدة.`);
+    warnings.push(tr("التاريخ قبل بداية الدفتر ({})، وممكن تكون العملية محسوبة في رصيد أول المدة.", formatDate(data.startDate)));
   }
-  if (duplicate) warnings.push(`فيه عملية بنفس المبلغ والتاريخ: ${duplicate.description}`);
+  if (duplicate) warnings.push(tr("فيه عملية بنفس المبلغ والتاريخ: {}", duplicate.description));
 
   async function run(fn) {
     setBusy(true);
@@ -138,45 +144,46 @@ function EntryForm({ entry, data, balance, onSave, onDelete, onClose }) {
   return (
     <form onSubmit={submit} noValidate>
       <div className="modal-head">
-        <h2 id="entryTitle">{entry ? 'تعديل العملية' : 'عملية جديدة'}</h2>
-        <button type="button" className="icon-button" onClick={onClose} aria-label="إغلاق"><Icon name="close" /></button>
+        <h2 id="entryTitle">{entry ? tr("تعديل العملية") : tr("عملية جديدة")}</h2>
+        <button type="button" className="icon-button" onClick={onClose} aria-label={tr("إغلاق")}><Icon name="close" /></button>
       </div>
       <fieldset className="segmented">
-        <legend className="sr-only">نوع العملية</legend>
+        <legend className="sr-only">{tr("نوع العملية")}</legend>
         {Object.entries(KINDS).map(([kind, label]) => (
           <label key={kind} className={`seg-${kind}`}>
             <input type="radio" name="kind" value={kind} checked={form.kind === kind} onChange={set('kind')} />
             <Icon name={kind} size={18} />
-            <span>{label}</span>
+            <span>{tr(label)}</span>
           </label>
         ))}
       </fieldset>
-      <label className="field">المبلغ بالدرهم
+      <label className="field">{tr("المبلغ بالدرهم")}
         <input className="amount-input" inputMode="decimal" autoComplete="off" placeholder="0.00"
           value={form.amount} onChange={set('amount')} />
       </label>
-      <label className="field">الوصف
-        <input autoComplete="off" maxLength={400} placeholder="من مين / لمين، والسبب"
+      <label className="field">{tr("الوصف")}
+        <input autoComplete="off" maxLength={400} placeholder={tr("من مين / لمين، والسبب")}
           value={form.description} onChange={set('description')} />
       </label>
-      <label className="field">التاريخ
+      <label className="field">{tr("التاريخ")}
         <input type="date" value={form.date} onChange={set('date')} />
       </label>
       <div className="preview">
-        <div className="preview-row"><span>الرصيد الحالي بعد الحفظ</span><Num value={after} className={`strong ${after < 0 ? 'negative' : ''}`} /></div>
+        <div className="preview-row"><span>{tr("الرصيد الحالي بعد الحفظ")}</span><Num value={after} className={`strong ${after < 0 ? 'negative' : ''}`} /></div>
         {warnings.map((w) => <span key={w} className="warning"><Icon name="alert" size={15} />{w}</span>)}
       </div>
-      {error && <p className="warning" role="alert"><Icon name="alert" size={15} />{error}</p>}
+      {error && <p className="warning" role="alert"><Icon name="alert" size={15} />{tr(error)}</p>}
       <div className="actions">
-        <button className="primary" type="submit" disabled={busy}><Icon name="check" /> حفظ</button>
-        <button type="button" onClick={onClose}>إلغاء</button>
-        {entry && <button type="button" className="danger" disabled={busy} onClick={() => run(onDelete)}><Icon name="trash" size={16} /> حذف</button>}
+        <button className="primary" type="submit" disabled={busy}><Icon name="check" /> {tr("حفظ")}</button>
+        <button type="button" onClick={onClose}>{tr("إلغاء")}</button>
+        {entry && <button type="button" className="danger" disabled={busy} onClick={() => run(onDelete)}><Icon name="trash" size={16} /> {tr("حذف")}</button>}
       </div>
     </form>
   );
 }
 
 function OpeningForm({ data, onSave, onClose }) {
+  const { tr } = useLanguage();
   const [amount, setAmount] = useState(formatAmount(data.opening));
   const [startDate, setStartDate] = useState(data.startDate);
   const [error, setError] = useState('');
@@ -185,7 +192,7 @@ function OpeningForm({ data, onSave, onClose }) {
   async function submit(e) {
     e.preventDefault();
     const opening = parseAmount(amount);
-    if (Number.isNaN(opening)) return setError('اكتب رقم صحيح.');
+    if (Number.isNaN(opening)) return setError(tr("اكتب رقم صحيح."));
     if (opening === data.opening && startDate === data.startDate) return onClose();
     setBusy(true);
     try { await onSave({ opening, startDate }); } catch (err) { setError(err.message); } finally { setBusy(false); }
@@ -194,26 +201,47 @@ function OpeningForm({ data, onSave, onClose }) {
   return (
     <form onSubmit={submit} noValidate>
       <div className="modal-head">
-        <h2 id="openingTitle">الرصيد الافتتاحي للدفتر</h2>
-        <button type="button" className="icon-button" onClick={onClose} aria-label="إغلاق"><Icon name="close" /></button>
+        <h2 id="openingTitle">{tr("الرصيد الافتتاحي للدفتر")}</h2>
+        <button type="button" className="icon-button" onClick={onClose} aria-label={tr("إغلاق")}><Icon name="close" /></button>
       </div>
-      <label className="field">الرصيد قبل أول عملية مسجلة
+      <label className="field">{tr("الرصيد قبل أول عملية مسجلة")}
         <input className="amount-input" inputMode="decimal" autoComplete="off" value={amount}
           onChange={(e) => { setAmount(e.target.value); setError(''); }} onFocus={(e) => e.target.select()} />
       </label>
-      <label className="field">تاريخ بداية الدفتر (اختياري)
+      <label className="field">{tr("تاريخ بداية الدفتر (اختياري)")}
         <input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
       </label>
-      {error && <p className="warning" role="alert"><Icon name="alert" size={15} />{error}</p>}
+      {error && <p className="warning" role="alert"><Icon name="alert" size={15} />{tr(error)}</p>}
       <div className="actions">
-        <button className="primary" type="submit" disabled={busy}><Icon name="check" /> حفظ</button>
-        <button type="button" onClick={onClose}>إلغاء</button>
+        <button className="primary" type="submit" disabled={busy}><Icon name="check" /> {tr("حفظ")}</button>
+        <button type="button" onClick={onClose}>{tr("إلغاء")}</button>
       </div>
     </form>
   );
 }
 
-export default function LedgerApp() {
+export default function LedgerApp({ expires }) {
+  const { tr, en } = useLanguage();
+  useEffect(() => {
+    const reload = () => window.location.replace('/');
+    const timer = setTimeout(reload, Math.max(0, expires * 1000 - Date.now()));
+    const onStorage = e => { if (e.key === 'almahy-logout') reload(); };
+    const onShow = e => { if (e.persisted) reload(); };
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('pageshow', onShow);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('pageshow', onShow);
+    };
+  }, [expires]);
+
+  async function logout() {
+    try {
+      await api('POST', '/api/session', { logout: true });
+      try { localStorage.setItem('almahy-logout', String(Date.now())); } finally { window.location.replace('/'); }
+    } catch (err) { toast({ message: err.message }); }
+  }
   const [data, setData] = useState(EMPTY);
   const [ready, setReady] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -286,7 +314,7 @@ export default function LedgerApp() {
     seq.current++;
     result.ledger.events.forEach((e) => known.current.add(e.id));
     setData(result.ledger);
-    if (result.event) toast({ title: 'تم التسجيل', event: result.event, action: undo?.(result) });
+    if (result.event) toast({ title: tr("تم التسجيل"), event: result.event, action: undo?.(result) });
     return result;
   }, [toast]);
 
@@ -323,7 +351,7 @@ export default function LedgerApp() {
   }, [data.events, seenAt]);
 
   useEffect(() => { if (notesOpen) markSeen(); }, [notesOpen, markSeen]);
-  useEffect(() => { document.title = (unread ? `(${unread}) ` : '') + TITLE; }, [unread]);
+  useEffect(() => { document.title = (unread ? `(${unread}) ` : '') + tr(TITLE); }, [unread, tr]);
 
   function toggleNotes() {
     if (notesOpen) { setNotesOpen(false); setHighlightFrom(Infinity); return; }
@@ -342,7 +370,7 @@ export default function LedgerApp() {
 
   async function deleteEntry() {
     await mutate('DELETE', `/api/entries/${encodeURIComponent(entryModal.entry.id)}`, undefined, ({ entry }) => ({
-      label: 'تراجع عن الحذف',
+      label: tr("تراجع عن الحذف"),
       run: () => mutate('POST', '/api/entries/restore', entry).catch((err) => toast({ message: err.message })),
     }));
     setEntryModal(null);
@@ -351,19 +379,19 @@ export default function LedgerApp() {
   function exportExcel() {
     const money = (c) => c / 100;
     const sheet = [
-      ['التاريخ', 'الوصف', 'مدين (مستلم)', 'دائن (مدفوع)', 'الرصيد'],
-      ['', 'رصيد أول المدة', null, null, money(summary.opening)],
+      [tr("التاريخ"), tr("الوصف"), tr("مدين (مستلم)"), tr("دائن (مدفوع)"), tr("الرصيد")],
+      ['', tr("رصيد أول المدة"), null, null, money(summary.opening)],
       ...summary.items.map((r) => [
         formatDate(r.date),
-        r.kind === 'memo' ? `${r.description} (للعلم فقط: ${formatAmount(r.amount)})` : r.description,
+        r.kind === 'memo' ? tr("{} (للعلم فقط: {})", r.description, formatAmount(r.amount)) : r.description,
         r.kind === 'in' ? money(r.amount) : null,
         r.kind === 'out' ? money(r.amount) : null,
         money(r.balance),
       ]),
-      ['', 'الإجمالي ورصيد آخر المدة', money(summary.received), money(summary.paid), money(summary.closing)],
+      ['', tr("الإجمالي ورصيد آخر المدة"), money(summary.received), money(summary.paid), money(summary.closing)],
     ];
-    const label = period === 'all' ? 'كل الفترة' : period === 'custom' ? 'فترة مخصصة' : monthLabel(period);
-    download(createWorkbook('كشف حساب', sheet, [12, 70, 16, 16, 16], new Set([0, 1, sheet.length - 1])), `${TITLE} - ${label}.xlsx`);
+    const label = period === 'all' ? tr("كل الفترة") : period === 'custom' ? tr("فترة مخصصة") : monthLabel(period, en);
+    download(createWorkbook(tr("كشف حساب"), sheet, [12, 70, 16, 16, 16], new Set([0, 1, sheet.length - 1])), `${tr(TITLE)} - ${label}.xlsx`);
   }
 
   async function syncNow() {
@@ -375,7 +403,7 @@ export default function LedgerApp() {
       result.ledger.events.forEach((e) => known.current.add(e.id));
       setData(result.ledger);
       fresh.slice(0, 3).reverse().forEach((event) => toast({ event }));
-      if (!fresh.length && !result.ledger.sheet?.error) toast({ message: 'البيانات محدثة مع الشيت.' });
+      if (!fresh.length && !result.ledger.sheet?.error) toast({ message: tr("البيانات محدثة مع الشيت.") });
     } catch (err) {
       toast({ message: err.message });
     } finally {
@@ -385,7 +413,7 @@ export default function LedgerApp() {
 
   function backup() {
     const { storage, sheet, serviceAccount, scriptUrl, ...rest } = data;
-    download(new Blob([JSON.stringify(rest, null, 2)], { type: 'application/json' }), `${TITLE} - نسخة احتياطية ${todayISO()}.json`);
+    download(new Blob([JSON.stringify(rest, null, 2)], { type: 'application/json' }), tr("{} - نسخة احتياطية {}.json", tr(TITLE), todayISO()));
   }
 
   async function restore(e) {
@@ -394,20 +422,20 @@ export default function LedgerApp() {
     if (!file) return;
     try {
       const content = JSON.parse(await file.text());
-      if (!confirm('استعادة النسخة الاحتياطية هتستبدل كل بيانات الدفتر الحالية. متابعة؟')) return;
+      if (!confirm(tr("استعادة النسخة الاحتياطية هتستبدل كل بيانات الدفتر الحالية. متابعة؟"))) return;
       await mutate('POST', '/api/backup', content);
-      toast({ message: 'تمت استعادة النسخة الاحتياطية.' });
+      toast({ message: tr("تمت استعادة النسخة الاحتياطية.") });
     } catch (err) {
-      toast({ message: err instanceof SyntaxError ? 'ملف النسخة الاحتياطية غير صالح.' : err.message });
+      toast({ message: err instanceof SyntaxError ? tr("ملف النسخة الاحتياطية غير صالح.") : err.message });
     }
   }
 
   const show = (v) => (ready ? formatAmount(v) : '—');
   const stats = [
-    { key: 'opening', icon: 'start', label: 'رصيد أول المدة', value: summary.opening },
-    { key: 'in', icon: 'in', label: '+ مدين (مستلم)', value: summary.received },
-    { key: 'out', icon: 'out', label: '− دائن (مدفوع)', value: summary.paid },
-    { key: 'closing', icon: 'scale', label: '= رصيد آخر المدة', value: summary.closing },
+    { key: 'opening', icon: 'start', label: tr("رصيد أول المدة"), value: summary.opening },
+    { key: 'in', icon: 'in', label: tr("+ مدين (مستلم)"), value: summary.received },
+    { key: 'out', icon: 'out', label: tr("− دائن (مدفوع)"), value: summary.paid },
+    { key: 'closing', icon: 'scale', label: tr("= رصيد آخر المدة"), value: summary.closing },
   ];
 
   const totalRow = (label, value) => (
@@ -420,16 +448,16 @@ export default function LedgerApp() {
       <td className="c-act" />
     </tr>
   );
-  const openRow = totalRow('رصيد أول المدة', summary.opening);
-  const closeRow = totalRow('رصيد آخر المدة', summary.closing);
+  const openRow = totalRow(tr("رصيد أول المدة"), summary.opening);
+  const closeRow = totalRow(tr("رصيد آخر المدة"), summary.closing);
 
   let status = '';
-  if (loadError) status = loadError;
-  else if (!ready) status = 'جاري تحميل الدفتر…';
+  if (loadError) status = tr(loadError);
+  else if (!ready) status = tr("جاري تحميل الدفتر…");
   else if (!rows.length) {
-    status = filtered ? 'لا توجد عمليات بهذا الفلتر في الفترة المختارة.'
-      : data.entries.length ? 'لا توجد عمليات في هذه الفترة.'
-        : 'الدفتر جاهز ويبدأ من رصيد أول المدة. اضغط «عملية جديدة» لتسجيل أول حركة.';
+    status = filtered ? tr("لا توجد عمليات بهذا الفلتر في الفترة المختارة.")
+      : data.entries.length ? tr("لا توجد عمليات في هذه الفترة.")
+        : tr("الدفتر جاهز ويبدأ من رصيد أول المدة. اضغط «عملية جديدة» لتسجيل أول حركة.");
   }
 
   return (
@@ -439,43 +467,45 @@ export default function LedgerApp() {
         <div className="brand">
           <span className="logo"><Icon name="wallet" size={22} /></span>
           <div>
-            <h1>{TITLE}</h1>
-            <p>دفتر المصروفات والمقبوضات</p>
+            <h1>{tr(TITLE)}</h1>
+            <p>{tr("دفتر المصروفات والمقبوضات")}</p>
           </div>
         </div>
 
         <div className="side-actions">
+          <LanguageSwitch />
+          <button type="button" onClick={logout}>{tr("تسجيل الخروج")}</button>
           <button type="button" className="primary" disabled={!ready} onClick={() => setEntryModal({ entry: null })}>
-            <Icon name="plus" /> عملية جديدة
+            <Icon name="plus" /> {tr("عملية جديدة")}
           </button>
           <button type="button" className="side-link" onClick={toggleNotes} aria-expanded={notesOpen} aria-controls="notes">
-            <Icon name="bell" /> الإشعارات
+            <Icon name="bell" /> {tr("الإشعارات")}
             {unread > 0 && <span className="badge">{unread > 99 ? '99+' : unread}</span>}
           </button>
           <SheetStatus sheet={data.sheet} ready={ready} syncing={syncing} onOpen={() => setSheetOpen(true)} onSync={syncNow} />
         </div>
 
         <div className="side-group">
-          <h2 className="side-title">عرض العمليات</h2>
-          <label className="field">الفترة
+          <h2 className="side-title">{tr("عرض العمليات")}</h2>
+          <label className="field">{tr("الفترة")}
             <select value={period} onChange={(e) => setPeriod(e.target.value)}>
-              <option value="all">كل الفترة</option>
-              {months.map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}
-              <option value="custom">من تاريخ إلى تاريخ</option>
+              <option value="all">{tr("كل الفترة")}</option>
+              {months.map((m) => <option key={m} value={m}>{monthLabel(m, en)}</option>)}
+              <option value="custom">{tr("من تاريخ إلى تاريخ")}</option>
             </select>
           </label>
           {period === 'custom' && (
             <div className="custom-range">
-              <label className="field">من <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} /></label>
-              <label className="field">إلى <input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} /></label>
+              <label className="field">{tr("من")} <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} /></label>
+              <label className="field">{tr("إلى")} <input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} /></label>
             </div>
           )}
           <div className="field">
-            <span id="kindLabel">النوع</span>
+            <span id="kindLabel">{tr("النوع")}</span>
             <div className="kind-tabs" role="group" aria-labelledby="kindLabel">
-              {[['', 'الكل'], ...Object.entries(KINDS)].map(([k, v]) => (
+              {[['', tr("كل العمليات")], ...Object.entries(KINDS)].map(([k, v]) => (
                 <button key={k} type="button" className={`kind-tab tab-${k || 'all'}`} aria-pressed={kindFilter === k} onClick={() => setKindFilter(k)}>
-                  {k && <Icon name={k} size={14} />}{v}
+                  {k && <Icon name={k} size={14} />}<span dir="auto">{tr(v)}</span>
                 </button>
               ))}
             </div>
@@ -486,21 +516,21 @@ export default function LedgerApp() {
           <div className="opening-box">
             <span className="dot opening"><Icon name="wallet" size={16} /></span>
             <div>
-              <span className="muted">رصيد أول المدة للدفتر</span>
+              <span className="muted">{tr("رصيد أول المدة للدفتر")}</span>
               <Num value={data.opening} className="strong" />
-              {data.startDate && <span className="muted">بتاريخ <span className="num">{formatDate(data.startDate)}</span></span>}
+              {data.startDate && <span className="muted">{tr("بتاريخ")} <span className="num">{formatDate(data.startDate)}</span></span>}
             </div>
-            <button type="button" className="small" disabled={!ready} onClick={() => setOpeningOpen(true)}><Icon name="edit" size={14} /> تعديل</button>
+            <button type="button" className="small" disabled={!ready} onClick={() => setOpeningOpen(true)}><Icon name="edit" size={14} /> {tr("تعديل")}</button>
           </div>
-          <button type="button" className="side-link excel" disabled={!ready} onClick={exportExcel}><Icon name="sheet" size={16} /> تصدير Excel</button>
+          <button type="button" className="side-link excel" disabled={!ready} onClick={exportExcel}><Icon name="sheet" size={16} /> {tr("تصدير Excel")}</button>
           <div className="backup-row">
-            <button type="button" className="small" disabled={!ready} onClick={backup}><Icon name="download" size={14} /> نسخة احتياطية</button>
-            <button type="button" className="small" disabled={!ready} onClick={() => fileInput.current.click()}><Icon name="upload" size={14} /> استعادة نسخة</button>
+            <button type="button" className="small" disabled={!ready} onClick={backup}><Icon name="download" size={14} /> {tr("نسخة احتياطية")}</button>
+            <button type="button" className="small" disabled={!ready} onClick={() => fileInput.current.click()}><Icon name="upload" size={14} /> {tr("استعادة نسخة")}</button>
             <input ref={fileInput} type="file" accept="application/json,.json" hidden onChange={restore} />
           </div>
           {data.storage && (
-            <span className={`storage ${data.storage}`} title={data.storage === 'local' ? 'أضف MONGODB_URI في ملف .env.local' : undefined}>
-              <Icon name="db" size={14} /> {data.storage === 'supabase' ? 'متصل بـ Supabase' : data.storage === 'mongodb' ? 'متصل بـ MongoDB' : 'تخزين محلي مؤقت'}
+            <span className={`storage ${data.storage}`} title={data.storage === 'local' ? tr("أضف MONGODB_URI في ملف .env.local") : undefined}>
+              <Icon name="db" size={14} /> {data.storage === 'supabase' ? tr("متصل بـ Supabase") : data.storage === 'mongodb' ? tr("متصل بـ MongoDB") : tr("تخزين محلي مؤقت")}
             </span>
           )}
         </div>
@@ -510,12 +540,12 @@ export default function LedgerApp() {
         <section className="bento">
           <div className="balance-main">
             <div className="balance-top">
-              <p className="hero-label">الرصيد الحالي (درهم)</p>
+              <p className="hero-label">{tr("الرصيد الحالي (درهم)")}</p>
               <span className="balance-badge"><Icon name="wallet" size={20} /></span>
             </div>
             <output translate="no" className="big-number num">{show(ledger.balance)}</output>
             <p className="last-entry"><Icon name="calendar" size={15} />
-              <span key={last ? 'latest' : 'empty'}>{last ? 'آخر عملية' : 'لا توجد عمليات بعد'}</span>
+              <span key={last ? 'latest' : 'empty'}>{last ? tr("آخر عملية") : tr("لا توجد عمليات بعد")}</span>
               {last && <span className="num">{formatDate(last.date)}</span>}
             </p>
           </div>
@@ -536,8 +566,8 @@ export default function LedgerApp() {
         {notesOpen && (
           <section id="notes" ref={notesRef} className="card notes">
             <div className="card-head">
-              <h2><Icon name="bell" /> الإشعارات</h2>
-              <button type="button" className="icon-button" onClick={toggleNotes} aria-label="إغلاق الإشعارات"><Icon name="close" /></button>
+              <h2><Icon name="bell" /> {tr("الإشعارات")}</h2>
+              <button type="button" className="icon-button" onClick={toggleNotes} aria-label={tr("إغلاق الإشعارات")}><Icon name="close" /></button>
             </div>
             {data.events.length ? (
               <ul className="notes-list">
@@ -545,47 +575,47 @@ export default function LedgerApp() {
                   <li key={e.id} className={e.at > highlightFrom ? 'is-new' : ''}>
                     <span className={`dot ${e.kind || 'opening'}`}><Icon name={e.kind || 'wallet'} size={16} /></span>
                     <div className="event">
-                      {e.at > highlightFrom && <span className="new-flag">جديد</span>}
+                      {e.at > highlightFrom && <span className="new-flag">{tr("جديد")}</span>}
                       <EventBody event={e} />
-                      <small className="muted">{new Date(e.at).toLocaleString('ar-EG-u-nu-latn', { dateStyle: 'medium', timeStyle: 'short' })}</small>
+                      <small className="muted">{new Date(e.at).toLocaleString(en ? 'en-GB' : 'ar-EG-u-nu-latn', { dateStyle: 'medium', timeStyle: 'short' })}</small>
                     </div>
                     <WhatsApp event={e} />
                   </li>
                 ))}
               </ul>
-            ) : <p className="muted empty-notes">لا توجد إشعارات بعد. أي إضافة أو تعديل أو حذف هيظهر هنا.</p>}
+            ) : <p className="muted empty-notes">{tr("لا توجد إشعارات بعد. أي إضافة أو تعديل أو حذف هيظهر هنا.")}</p>}
           </section>
         )}
 
         <section className="card table-card">
           <div className="card-head table-head">
             <div className="title-row">
-              <h2>كشف الحساب</h2>
-              {ready && <span className="count">{rows.length} عملية</span>}
+              <h2>{tr("كشف الحساب")}</h2>
+              {ready && <span className="count">{rows.length} {tr("عملية", rows.length)}</span>}
             </div>
             <div className="table-tools">
               <label className="search-box">
-                <span className="sr-only">بحث بالاسم أو الوصف أو المبلغ</span>
+                <span className="sr-only">{tr("بحث بالاسم أو الوصف أو المبلغ")}</span>
                 <Icon name="search" size={17} />
-                <input type="search" placeholder="بحث بالاسم أو الوصف أو المبلغ" value={query} onChange={(e) => setQuery(e.target.value)} />
+                <input type="search" placeholder={tr("بحث بالاسم أو الوصف أو المبلغ")} value={query} onChange={(e) => setQuery(e.target.value)} />
               </label>
-              <button type="button" className="sort" onClick={() => setAscending((a) => !a)}><Icon name="sort" size={16} /> {ascending ? 'الأقدم أولاً' : 'الأحدث أولاً'}</button>
+              <button type="button" className="sort" onClick={() => setAscending((a) => !a)}><Icon name="sort" size={16} /> {ascending ? tr("الأقدم أولاً") : tr("الأحدث أولاً")}</button>
             </div>
           </div>
           {filtered && ready && (
             <div className="filter-summary">
-              <span>نتيجة الفلتر: <b>{rows.length}</b> عملية</span>
-              <span>مستلم <Num value={filterTotals.received} className="in" /></span>
-              <span>مدفوع <Num value={filterTotals.paid} className="out" /></span>
-              <span>الصافي <Num value={filterTotals.received - filterTotals.paid} className="strong" /></span>
+              <span>{tr("نتيجة الفلتر:")} <b>{rows.length}</b> {tr("عملية")}</span>
+              <span>{tr("مستلم")} <Num value={filterTotals.received} className="in" /></span>
+              <span>{tr("مدفوع")} <Num value={filterTotals.paid} className="out" /></span>
+              <span>{tr("الصافي")} <Num value={filterTotals.received - filterTotals.paid} className="strong" /></span>
             </div>
           )}
           {ready && (!filtered || rows.length > 0) && (
             <table className="ledger">
               <thead>
                 <tr>
-                  <th>التاريخ</th><th>الوصف</th><th>مدين</th><th>دائن</th><th>الرصيد</th>
-                  <th><span className="sr-only">إجراءات</span></th>
+                  <th>{tr("التاريخ")}</th><th>{tr("الوصف")}</th><th>{tr("مدين")}</th><th>{tr("دائن")}</th><th>{tr("الرصيد")}</th>
+                  <th><span className="sr-only">{tr("إجراءات")}</span></th>
                 </tr>
               </thead>
               <tbody>
@@ -598,7 +628,7 @@ export default function LedgerApp() {
                         <span className={`dot ${r.kind}`}><Icon name={r.kind} size={15} /></span>
                         <div>
                           {r.description}
-                          {r.kind === 'memo' && <span className="memo-tag">للعلم فقط، لا يؤثر على الرصيد: <Num value={r.amount} /></span>}
+                          {r.kind === 'memo' && <span className="memo-tag">{tr("للعلم فقط، لا يؤثر على الرصيد:")} <Num value={r.amount} /></span>}
                         </div>
                       </div>
                     </td>
@@ -607,12 +637,12 @@ export default function LedgerApp() {
                     <td className="c-bal"><Num value={r.balance} className={r.balance < 0 ? 'negative' : ''} /></td>
                     <td className="c-act">
                       {r.source === 'sheet' ? (
-                        <a className="button small-link sheet-tag" href={data.sheet?.url} target="_blank" rel="noopener noreferrer" title="تعديل في Google Sheets">
-                          <Icon name="sheet" size={14} /> الشيت
+                        <a className="button small-link sheet-tag" href={data.sheet?.url} target="_blank" rel="noopener noreferrer" title={tr("تعديل في Google Sheets")}>
+                          <Icon name="sheet" size={14} /> {tr("الشيت")}
                         </a>
                       ) : (
                         <button type="button" className="small" onClick={() => setEntryModal({ entry: data.entries.find((e) => e.id === r.id) })}>
-                          <Icon name="edit" size={14} /> تعديل
+                          <Icon name="edit" size={14} /> {tr("تعديل")}
                         </button>
                       )}
                     </td>
@@ -626,7 +656,7 @@ export default function LedgerApp() {
             <div className="status" role="status">
               <span className="status-icon"><Icon name={loadError ? 'alert' : 'wallet'} size={26} /></span>
               <p key={status}>{status}</p>
-              {loadError && <button type="button" onClick={() => refresh(false)}>إعادة المحاولة</button>}
+              {loadError && <button type="button" onClick={() => refresh(false)}>{tr("إعادة المحاولة")}</button>}
             </div>
           )}
         </section>
@@ -651,10 +681,10 @@ export default function LedgerApp() {
             setPeriod('all');
             setQuery('');
             setKindFilter('');
-            toast({ message: `تم ربط الشيت وقراءة ${next.sheet.count} عملية.` });
+            toast({ message: tr("تم ربط الشيت وقراءة {} عملية.", next.sheet.count) });
           }}
           onDisconnect={async () => {
-            if (!confirm('فصل الشيت سيزيل عملياته من الدفتر. متابعة؟')) return;
+            if (!confirm(tr("فصل الشيت سيزيل عملياته من الدفتر. متابعة؟"))) return;
             await mutate('DELETE', '/api/sheet');
             setSheetOpen(false);
           }} />
@@ -663,9 +693,9 @@ export default function LedgerApp() {
       <div className="toasts" role="status" aria-live="polite">
         {toasts.map((t) => (
           <div key={t.id} className={`toast toast-${t.event?.kind || 'opening'}`}>
-            <button type="button" className="toast-close" onClick={() => dismiss(t.id)} aria-label="إغلاق"><Icon name="close" size={16} /></button>
+            <button type="button" className="toast-close" onClick={() => dismiss(t.id)} aria-label={tr("إغلاق")}><Icon name="close" size={16} /></button>
             {t.title && <b className="toast-title"><Icon name="check" size={16} /> {t.title}</b>}
-            {t.event ? <div className="event"><EventBody event={t.event} /></div> : <p>{t.message}</p>}
+            {t.event ? <div className="event"><EventBody event={t.event} /></div> : <p>{tr(t.message)}</p>}
             {(t.event || t.action) && (
               <div className="toast-actions">
                 {t.event && <WhatsApp event={t.event} />}

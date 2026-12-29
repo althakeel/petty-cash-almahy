@@ -1,6 +1,5 @@
 -- Run this once in the Supabase SQL editor.
--- The app server uses the publishable key, so these policies allow the ledger API to read and write.
--- Replace them with user-scoped policies when login is added.
+-- Configure SUPABASE_SECRET_KEY on the app server before applying this to an existing ledger.
 
 create table if not exists public.settings (
   id text primary key,
@@ -40,12 +39,9 @@ alter table public.settings enable row level security;
 alter table public.entries enable row level security;
 alter table public.events enable row level security;
 
-grant select, insert, update, delete on public.settings, public.entries, public.events to anon, authenticated;
+revoke all on public.settings, public.entries, public.events from public, anon, authenticated;
+grant select, insert, update, delete on public.settings, public.entries, public.events to service_role;
 
 drop policy if exists "ledger access" on public.settings;
 drop policy if exists "ledger access" on public.entries;
 drop policy if exists "ledger access" on public.events;
-
-create policy "ledger access" on public.settings for all to anon, authenticated using (true) with check (true);
-create policy "ledger access" on public.entries for all to anon, authenticated using (true) with check (true);
-create policy "ledger access" on public.events for all to anon, authenticated using (true) with check (true);

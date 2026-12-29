@@ -1,9 +1,12 @@
 'use client';
 
+import { useLanguage } from './Language';
+
 import { useEffect, useRef, useState } from 'react';
 import { formatAmount } from '@/lib/ledger';
 
 export default function BalanceChart({ summary }) {
+  const { tr, en } = useLanguage();
   const ref = useRef(null);
   const [width, setWidth] = useState(0);
 
@@ -20,7 +23,10 @@ export default function BalanceChart({ summary }) {
   const low = points.reduce((a, b) => Math.min(a, b), 0);
   const base = height - 24;
   const series = points.length > 1 ? points : [points[0], points[0]];
-  const x = (i) => width - 10 - (i / (series.length - 1)) * (width - 20);
+  const x = (i) => {
+    const offset = 10 + (i / (series.length - 1)) * (width - 20);
+    return en ? offset : width - offset;
+  };
   const y = (v) => base - 6 - ((v - low) / (high - low)) * (base - 22);
 
   let line = `M${x(0)} ${y(series[0])}`;
@@ -33,10 +39,10 @@ export default function BalanceChart({ summary }) {
   return (
     <div className="chart-card">
       <div className="chart-head">
-        <span>حركة الرصيد خلال الفترة</span>
-        <span className="chip">أعلى رصيد <b className="num">{formatAmount(peak)}</b></span>
+        <span>{tr("حركة الرصيد خلال الفترة")}</span>
+        <span className="chip">{tr("أعلى رصيد")} <b className="num">{formatAmount(peak)}</b></span>
       </div>
-      <svg ref={ref} className="chart" viewBox={`0 0 ${width || 1} ${height}`} role="img" aria-label="حركة الرصيد خلال الفترة">
+      <svg ref={ref} className="chart" viewBox={`0 0 ${width || 1} ${height}`} role="img" aria-label={tr("حركة الرصيد خلال الفترة")}>
         {width > 0 && (
           <>
             <defs>
@@ -58,8 +64,8 @@ export default function BalanceChart({ summary }) {
               <circle key={i} cx={x(i)} cy={y(v)} r="3.5" fill="#fff" stroke="#14b8a6" strokeWidth="2" />
             ))}
             <circle cx={x(lastIndex)} cy={y(series[lastIndex])} r="6" fill="#f97316" stroke="#fff" strokeWidth="2.5" />
-            <text x={width - 10} y={height - 4} textAnchor="start" direction="rtl">أول المدة</text>
-            <text x="10" y={height - 4} textAnchor="end" direction="rtl">آخر المدة</text>
+            <text x={en ? 10 : width - 10} y={height - 4} textAnchor="start" direction={en ? "ltr" : "rtl"}>{tr("أول المدة")}</text>
+            <text x={en ? width - 10 : 10} y={height - 4} textAnchor="end" direction={en ? "ltr" : "rtl"}>{tr("آخر المدة")}</text>
           </>
         )}
       </svg>

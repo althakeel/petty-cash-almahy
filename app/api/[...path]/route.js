@@ -1,3 +1,4 @@
+import { cookieName, session } from '@/lib/auth';
 import { createHash, randomUUID } from 'node:crypto';
 import { getStore } from '@/lib/store';
 import { buildLedger, isDate, validateEntry } from '@/lib/ledger';
@@ -148,6 +149,7 @@ function sanitizeBackup(data) {
 
 async function handle(request, context) {
   try {
+    if (!await session(request.cookies.get(cookieName)?.value)) return fail('يرجى تسجيل الدخول.', 401);
     const { path } = await context.params;
     const route = path.join('/');
     const method = request.method;

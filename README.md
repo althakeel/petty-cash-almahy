@@ -2,10 +2,21 @@
 
 Arabic petty cash ledger built with Next.js and Supabase.
 
+## Firebase login
+
+Enable Email/Password in Firebase Authentication and add the administrator in Users.
+The visible username `Admin@almahy` maps to `admin@almahy.com` by default.
+Set `FIREBASE_ADMIN_EMAIL` to override that address. Copy the account UID to
+`FIREBASE_ADMIN_UID` and set `NEXT_PUBLIC_FIREBASE_PROJECT_ID` and
+`NEXT_PUBLIC_FIREBASE_API_KEY` from the same Firebase project.
+Use .env.local for development and Vercel environment variables for production.
+Restart locally or redeploy after changes. Never put the password in environment files.
+Sessions end when the Firebase ID token expires (about one hour) or on logout.
+
 ## Connect Supabase
 
 1. Copy `.env.example` to `.env.local`.
-2. Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`.
+2. Set `NEXT_PUBLIC_SUPABASE_URL` and the server-only `SUPABASE_SECRET_KEY` on every deployment.
 3. In the Supabase SQL editor, run `supabase/schema.sql`.
 4. Restart the server.
 
