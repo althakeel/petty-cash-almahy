@@ -30,6 +30,26 @@ Until those values are set, data is kept locally in `data/ledger.json`. To move 
 
 The visible dashboard checks the database every 3.5 seconds and checks Apps Script after about 12 seconds. A row described as `رصيد أول المدة` sets the opening balance. Fill in the date and amount for each transaction.
 
+### Quick Entry
+
+Save the complete Code.gs in the existing Google Apps Script project. Select
+`setupQuickEntry` and run it once as the spreadsheet owner. It checks the connected
+ledger headings, reuses the edit trigger and adds a Quick Entry tab. Leave
+GOOGLE_SHEET_URL pointed at the original ledger. The web app reader is unchanged.
+
+Enter one transaction per row in columns A–E. Paste a complete row or type a
+sentence such as `Paid AED 250 for petrol` or `استلمت ٣٠٠٠ درهم`. Use DD/MM/YYYY
+or YYYY-MM-DD. Enter the date first if entering separate cells for a past transaction.
+The first complete entry posts immediately. Missing dates default to the first
+edit date in the spreadsheet time zone and are marked as inferred.
+
+Column F shows status. G–J show the detected values. Fix red rows in A–E,
+including the direction (Paid or Received). Amber rows match an existing
+date, direction, amount and description. Review them before entering a genuine
+repeat transaction directly in the ledger. Correct green entries in the original
+ledger only. Clearing Quick Entry does not reverse a posted transaction.
+Leave the status and preview columns intact and always use a fresh row.
+
 ### Edit notifications
 
 1. Deploy the app with the same sheet settings. Verify the fixed HTTPS target in Code.gs matches your production domain before installing the trigger.
