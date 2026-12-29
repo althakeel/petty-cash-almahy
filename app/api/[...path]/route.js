@@ -8,7 +8,8 @@ import { fetchSheetRows, serviceAccountEmail, SheetError, scriptSheetUrl } from 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const SYNC_INTERVAL = process.env.GOOGLE_APPS_SCRIPT_URL ? 12000 : 5000;
+// Allow for network jitter between three-second dashboard polls.
+const SYNC_INTERVAL = 2750;
 const sync = globalThis.__pettyCashSync ?? (globalThis.__pettyCashSync = { at: 0, running: null, error: '' });
 
 const json = (body, status = 200) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -98,7 +99,10 @@ async function syncSheet(store, config, { initial = false, previewDigest } = {})
 }
 
 function runSync(store, config, options) {
-  const task = (sync.running ?? Promise.resolve()).catch(() => {}).then(() => syncSheet(store, config, options));
+  const task = (sync.running ?? Promise.resolve()).catch(() => {}).then(() => {
+    sync.startedAt = Date.now();
+    return syncSheet(store, config, options);
+  });
   sync.running = task;
   task.finally(() => { if (sync.running === task) sync.running = null; }).catch(() => {});
   return task;
@@ -111,7 +115,8 @@ async function autoSync(store, sheet) {
     sync.error = '';
   }
   if (sync.running) { await sync.running.catch(() => {}); return true; }
-  if (Date.now() - sync.at < SYNC_INTERVAL) return;
+  // Measure from request start so Google response time doesn't add another poll cycle.
+  if (Date.now() - (sync.startedAt ?? sync.at) < SYNC_INTERVAL) return;
   try {
     await runSync(store, sheet);
   } catch (err) {

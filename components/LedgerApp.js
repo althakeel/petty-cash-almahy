@@ -325,7 +325,7 @@ export default function LedgerApp({ expires }) {
         disconnect = () => db.removeChannel(channel);
       }).catch(() => {});
     }
-    const timer = setInterval(() => { if (!busy) sync(); }, sheetLinked ? 3500 : 15000);
+    const timer = setInterval(() => { if (!busy) sync(); }, sheetLinked ? 3000 : 15000);
     window.addEventListener('focus', sync);
     document.addEventListener('visibilitychange', sync);
     return () => {
