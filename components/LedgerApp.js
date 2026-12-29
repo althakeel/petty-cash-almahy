@@ -352,7 +352,7 @@ export default function LedgerApp({ expires }) {
 
   const months = useMemo(() => {
     if (!period) return [];
-    const set = new Set(ledger.rows.map((r) => r.date.slice(0, 7)));
+    const set = new Set(ledger.rows.filter(r => r.date).map((r) => r.date.slice(0, 7)));
     set.add(todayISO().slice(0, 7));
     if (/^\d{4}-\d{2}$/.test(period)) set.add(period);
     return [...set].sort().reverse();
@@ -410,7 +410,7 @@ export default function LedgerApp({ expires }) {
       [tr("التاريخ"), tr("الوصف"), tr("مدين (مستلم)"), tr("دائن (مدفوع)"), tr("الرصيد")],
       ['', tr("رصيد أول المدة"), null, null, money(summary.opening)],
       ...summary.items.map((r) => [
-        formatDate(r.date),
+        formatDate(r.date) || tr("بدون تاريخ"),
         r.kind === 'memo' ? tr("{} (للعلم فقط: {})", r.description, formatAmount(r.amount)) : r.description,
         r.kind === 'in' ? money(r.amount) : null,
         r.kind === 'out' ? money(r.amount) : null,
@@ -418,7 +418,7 @@ export default function LedgerApp({ expires }) {
       ]),
       ['', tr("الإجمالي ورصيد آخر المدة"), money(summary.received), money(summary.paid), money(summary.closing)],
     ];
-    const label = period === 'all' ? tr("كل الفترة") : period === 'custom' ? tr("فترة مخصصة") : monthLabel(period, en);
+    const label = period === 'undated' ? tr("بدون تاريخ") : period === 'all' ? tr("كل الفترة") : period === 'custom' ? tr("فترة مخصصة") : monthLabel(period, en);
     download(createWorkbook(tr("كشف حساب"), sheet, [12, 70, 16, 16, 16], new Set([0, 1, sheet.length - 1])), `${tr(TITLE)} - ${label}.xlsx`);
   }
 
@@ -518,6 +518,7 @@ export default function LedgerApp({ expires }) {
           <label className="field">{tr("الفترة")}
             <select value={period} onChange={(e) => setPeriod(e.target.value)}>
               <option value="all">{tr("كل الفترة")}</option>
+              {(period === 'undated' || ledger.rows.some(r => !r.date)) && <option value="undated">{tr("بدون تاريخ")}</option>}
               {months.map((m) => <option key={m} value={m}>{monthLabel(m, en)}</option>)}
               <option value="custom">{tr("من تاريخ إلى تاريخ")}</option>
             </select>
@@ -544,7 +545,7 @@ export default function LedgerApp({ expires }) {
           <div className="opening-box">
             <span className="dot opening"><Icon name="wallet" size={16} /></span>
             <div>
-              <span className="muted">{tr("رصيد أول المدة للدفتر")}</span>
+              <span className="muted">{data.sheet?.fullHistory ? tr("فرق مطابقة المتبقي النقدي") : tr("رصيد أول المدة للدفتر")}</span>
               <Num value={data.opening} className="strong" />
               {data.startDate && <span className="muted">{tr("بتاريخ")} <span className="num">{formatDate(data.startDate)}</span></span>}
             </div>
@@ -650,7 +651,7 @@ export default function LedgerApp({ expires }) {
                 {!filtered && (ascending ? openRow : closeRow)}
                 {ordered.map((r) => (
                   <tr key={r.id} className={`entry entry-${r.kind}`}>
-                    <td className="c-date"><span className="num">{formatDate(r.date)}</span></td>
+                    <td className="c-date">{r.date ? <span className="num">{formatDate(r.date)}</span> : tr("بدون تاريخ")}</td>
                     <td className="c-desc">
                       <div className="desc">
                         <span className={`dot ${r.kind}`}><Icon name={r.kind} size={15} /></span>

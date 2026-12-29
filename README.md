@@ -30,6 +30,18 @@ Until those values are set, data is kept locally in `data/ledger.json`. To move 
 
 The visible dashboard checks the linked sheet every 3 seconds. Slow requests can delay updates, and overlapping checks share the active sync. A row described as `رصيد أول المدة` sets the opening balance. In the standard main ledger, editing B–E with a description and a nonzero amount fills a blank A cell with the spreadsheet's local date. Enter the actual date for older transactions. Existing undated rows are left alone until edited.
 
+### Almahy history
+
+The Almahy tab imports from the header onward even if an older deployment setting
+specifies GOOGLE_SHEET_FIRST_ROW=52. Blank dates appear under No Date and All
+Periods. They sort before dated transactions and contribute to the opening
+balance of dated periods. The bank deposits between الرصيد and إجمالي الإيداعات
+are memos. The importer ignores subtotals and derives the opening difference
+from المتبقي النقدي (currently C21) minus prior cash movements. Editing an earlier
+cash amount changes that difference while the checkpoint stays fixed. Later cash
+edits change the closing balance. Keep these section labels and the checkpoint
+intact. If they are missing, sync stops to protect the existing ledger.
+
 ### Quick Entry
 
 Save the complete Code.gs in the existing Google Apps Script project. Select

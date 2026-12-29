@@ -2,7 +2,7 @@ import { cookieName, session } from '@/lib/auth';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { getStore } from '@/lib/store';
 import { buildLedger, isDate, validateEntry } from '@/lib/ledger';
-import { diffEntries, parseSheetUrl, retainIncompleteRows, rowsToEntries, sheetLink } from '@/lib/sheet';
+import { almahySheet, diffEntries, parseSheetUrl, retainIncompleteRows, rowsToEntries, sheetLink } from '@/lib/sheet';
 import { fetchSheetRows, serviceAccountEmail, SheetError, scriptSheetUrl } from '@/lib/google';
 
 export const runtime = 'nodejs';
@@ -19,6 +19,7 @@ const validOpening = (v) => Number.isSafeInteger(v) && Math.abs(v) <= 1e13;
 function present(store, data) {
   const sheet = data.sheet ? {
     url: sheetLink(data.sheet),
+    fullHistory: Boolean(data.sheet.fullHistory),
     monthFirst: Boolean(data.sheet.monthFirst),
     count: data.sheet.count ?? 0,
     skipped: data.sheet.skipped ?? [],
@@ -54,7 +55,7 @@ async function logEvent(store, action, subject, previous) {
 async function readSheet(config) {
   const rows = await fetchSheetRows(config);
   const firstRow = scriptSheetUrl() === sheetLink(config) ? process.env.GOOGLE_SHEET_FIRST_ROW || undefined : undefined;
-  const result = rowsToEntries(rows, { monthFirst: config.monthFirst, firstRow });
+  const result = rowsToEntries(rows, { monthFirst: config.monthFirst, firstRow, fullHistory: almahySheet(config) });
   if (result.error) throw new SheetError(result.error);
 
   const digest = createHash('sha1').update(JSON.stringify([result.entries, result.opening, result.skipped, result.invalidDates])).digest('hex');
@@ -81,13 +82,14 @@ async function syncSheet(store, config, { initial = false, previewDigest } = {})
 
   const sheet = {
     id: config.id, gid: config.gid, monthFirst: Boolean(config.monthFirst),
+    fullHistory: almahySheet(config),
     digest, count: result.entries.length, skipped: result.skipped.slice(0, 20), syncedAt: sync.at,
     invalidDates: result.invalidDates.slice(0, 20),
   };
   const update = { sheet };
   if (result.opening != null && validOpening(result.opening)) update.opening = result.opening;
   await store.syncSheet(result.entries, update, before);
-  if (initial) return;
+  if (initial || (sheet.fullHistory && !data.sheet?.fullHistory)) return;
 
   const next = await store.read();
   const changes = diffEntries(before, result.entries).slice(0, 20);
@@ -137,7 +139,7 @@ function sanitizeBackup(data) {
   };
   const entries = [];
   for (const raw of data.entries) {
-    const { value } = validateEntry(raw);
+    const { value } = validateEntry(raw, { allowUndated: raw?.source === 'sheet' });
     if (!value) return null;
     entries.push({
       id: unique(raw.id), ...value, createdAt: Number.isFinite(raw.createdAt) ? raw.createdAt : Date.now(),
@@ -208,7 +210,7 @@ async function handle(request, context) {
         const config = { ...parsed, monthFirst: Boolean(body.monthFirst) };
         if (preview) {
           const { entries, opening, skipped, digest } = await readSheet(config);
-          const dates = entries.map(e => e.date).sort();
+          const dates = entries.map(e => e.date).filter(Boolean).sort();
           return json({ count: entries.length, first: dates[0], last: dates.at(-1),
             opening, skipped: skipped.slice(0, 20), digest });
         }

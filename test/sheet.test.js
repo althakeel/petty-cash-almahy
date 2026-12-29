@@ -1,6 +1,44 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { buildLedger, periodRange, summarize, validateEntry } from '../lib/ledger.js';
 import { diffEntries, parseCsv, parseSheetDate, parseSheetUrl, retainIncompleteRows, rowsToEntries } from '../lib/sheet.js';
+
+test('full history distinguishes bank memos, cash, subtotals and the remaining cash checkpoint', () => {
+  const rows = [[], [], ['', 'التاريخ', 'الرصيد', 'المبلغ المدفوع', 'المبلغ المستلم', 'الوصف'],
+    ['', '2026-01-01', 100, '', 100, 'Cash'],
+    ['', '', 100, '', '', 'الرصيد '],
+    ['', '', '', '', 60, 'Bank'],
+    ['', '', '', '', 60, 'اجماالي الايداعات '],
+    ['', '', '', '', 20, 'Refund'],
+    ['', '', '', '', 20, 'إجمالي المرتجع'],
+    ['', '', 120.17, '', '', 'المتبقي النقدي '],
+    ['', '', 110.17, 10, '', 'Fare'],
+    ['', '', 110.17, '', '', 'الرصيد']];
+  const parse = () => rowsToEntries(rows, { fullHistory: true, firstRow: '52' });
+  const result = parse();
+  assert.equal(result.opening, 17);
+  assert.deepEqual(result.entries.map(e => e.kind), ['in', 'memo', 'in', 'out']);
+  assert.deepEqual(result.skipped, []);
+  const ledger = buildLedger(result.entries, result.opening);
+  assert.equal(ledger.balance, 11017);
+  const summary = p => summarize(ledger.rows, result.opening, periodRange(p));
+  assert.equal(summary('all').items.length, 4);
+  assert.equal(summary('undated').items.length, 3);
+  assert.equal(summary('2026-01').items.length, 1);
+  assert.ok(validateEntry(result.entries[1]).error);
+  assert.ok(validateEntry(result.entries[1], { allowUndated: true }).value);
+  rows[7][5] = 'Edited return';
+  rows[10][3] = 12;
+  rows[10][1] = '2026-02-03';
+  const edited = parse();
+  assert.equal(edited.entries[2].description, 'Edited return');
+  assert.equal(edited.entries[3].date, '2026-02-03');
+  assert.equal(buildLedger(edited.entries, edited.opening).balance, 10817);
+  rows[10][1] = 'invalid';
+  assert.deepEqual(parse().invalidDates, [11]);
+  rows[9][2] = '';
+  assert.ok(parse().error);
+});
 
 test('Arabic ledger can start after a numeric balance without renumbering source rows', () => {
   const rows = [[], [], ['', 'التاريخ ', 'الرصيد ', 'المبلغ المدفوع ', ' المبلغ المستلم ', 'الوصف '],
