@@ -2,8 +2,8 @@ import { cookieName, session } from '@/lib/auth';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { getStore } from '@/lib/store';
 import { buildLedger, isDate, validateEntry } from '@/lib/ledger';
-import { almahySheet, diffEntries, parseSheetUrl, retainIncompleteRows, rowsToEntries, sheetLink } from '@/lib/sheet';
-import { fetchSheetRows, serviceAccountEmail, SheetError, scriptSheetUrl } from '@/lib/google';
+import { almahySheet, isCeoSheet, diffEntries, parseSheetUrl, retainIncompleteRows, rowsToEntries, sheetLink } from '@/lib/sheet';
+import { sheetPush, fetchSheetRows, serviceAccountEmail, SheetError, scriptSheetUrl } from '@/lib/google';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -52,10 +52,14 @@ async function logEvent(store, action, subject, previous) {
   return { ledger: present(store, { ...data, events: [event, ...data.events].slice(0, 200) }), event };
 }
 
-async function readSheet(config) {
-  const rows = await fetchSheetRows(config);
+function fullHistoryFor(config) {
+  return almahySheet(config) || (process.env.GOOGLE_SHEET_MODE === 'sheet-push' && sheetLink(config) === scriptSheetUrl());
+}
+
+async function readSheet(config, incoming) {
+  const rows = incoming ?? await fetchSheetRows(config);
   const firstRow = scriptSheetUrl() === sheetLink(config) ? process.env.GOOGLE_SHEET_FIRST_ROW || undefined : undefined;
-  const result = rowsToEntries(rows, { monthFirst: config.monthFirst, firstRow, fullHistory: almahySheet(config) });
+  const result = rowsToEntries(rows, { monthFirst: config.monthFirst, firstRow, fullHistory: fullHistoryFor(config) });
   if (result.error) throw new SheetError(result.error);
 
   const digest = createHash('sha1').update(JSON.stringify([result.entries, result.opening, result.skipped, result.invalidDates])).digest('hex');
@@ -82,7 +86,7 @@ async function syncSheet(store, config, { initial = false, previewDigest } = {})
 
   const sheet = {
     id: config.id, gid: config.gid, monthFirst: Boolean(config.monthFirst),
-    fullHistory: almahySheet(config),
+    fullHistory: fullHistoryFor(config),
     digest, count: result.entries.length, skipped: result.skipped.slice(0, 20), syncedAt: sync.at,
     invalidDates: result.invalidDates.slice(0, 20),
   };
@@ -175,6 +179,34 @@ async function handle(request, context) {
         || !timingSafeEqual(supplied, Buffer.from(secret))) return fail('Unauthorized', 401);
       const store = await getStore();
       const { sheet } = await store.read();
+      if (sheetPush()) {
+        if (!store.saveExcelRows) return fail('Supabase required', 503);
+        const raw = await request.text();
+        if (raw.length > 4000000) return fail('Workbook too large', 413);
+        let payload;
+        try { payload = JSON.parse(raw); } catch { return fail('Invalid JSON'); }
+        const config = parseSheetUrl(scriptSheetUrl());
+        const rows = payload?.rows;
+        if (payload?.id !== config.id || payload.gid !== config.gid || !Array.isArray(rows)
+          || !rows.length || !rows.every(row => Array.isArray(row) && row.every(cell =>
+            ['string', 'number', 'boolean'].includes(typeof cell)))) return fail('Invalid workbook or rows');
+        const linked = sheet && sheetLink(sheet) === scriptSheetUrl();
+        let parsed;
+        try {
+          parsed = await readSheet(linked ? sheet : config, rows);
+          if (!parsed.entries.length || parsed.skipped.length) return fail('Check ledger rows', 422);
+        } catch (error) {
+          if (error instanceof SheetError) return fail(error.message, 422);
+          throw error;
+        }
+        await store.saveExcelRows(scriptSheetUrl(), rows);
+        // Migrate an existing connection only on a validated push from the requested CEO tab.
+        if (!linked && sheet && isCeoSheet(config) && process.env.GOOGLE_SHEET_MODE === 'sheet-push') {
+          await runSync(store, config, { initial: true, previewDigest: parsed.digest });
+          return json({ ok: true, switched: true });
+        }
+        if (!linked) return json({ ok: true, preview: true });
+      }
       if (!sheet || sheetLink(sheet) !== scriptSheetUrl()) return fail('Sheet not linked', 409);
       await runSync(store, sheet);
       return json({ ok: true });

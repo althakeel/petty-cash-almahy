@@ -22,7 +22,31 @@ Sessions end when the Firebase ID token expires (about one hour) or on logout.
 
 Until those values are set, data is kept locally in `data/ledger.json`. To move local data into Supabase, download a backup before connecting and restore it afterwards.
 
-## Connect Google Sheets
+## Converted CEO Google Sheet (recommended)
+
+In sheet-push mode the server pins the CEO workbook and tab defined in lib/sheet.js. The first authenticated, validated push replaces an existing sheet connection and its imported entries while retaining manual entries. If disconnected, preview and confirm in Settings. Use the new native Google Sheet for all future entries. Back up the ledger and verify the converted amounts and formulas. Open the ledger tab and copy its URL including gid. Set GOOGLE_SHEET_URL to that URL and GOOGLE_APPS_SCRIPT_SECRET to the same private random value in both Vercel and standalone Apps Script Project Settings > Script Properties. In Vercel set GOOGLE_SHEET_MODE=sheet-push, remove GOOGLE_APPS_SCRIPT_URL and deploy this app with restricted Supabase configured.
+
+In a private standalone Apps Script project paste SheetSync.gs, verify the app destination, save and run setupSheetSync once. Authorize with an account that can read the sheet. No Drive service or Apps Script deployment is needed. Disable old sync triggers. Preview and confirm the new link in the dashboard. This mode expects the Almahy history layout. A one-minute timer checks for changes and sends only changed values. Check Executions for failures and rerun setupSheetSync to force a refresh.
+
+## CEO Excel workbook (standalone Apps Script)
+
+1. Back up the ledger. Use the restricted Supabase setup above. In the app server environment set
+
+   ```env
+   GOOGLE_SHEET_MODE=xlsx-push
+   GOOGLE_SHEET_URL=https://docs.google.com/spreadsheets/d/1MAblXDBm7z17u5E1hVdAMSA4mhAFU8ws/edit?gid=1870433797
+   GOOGLE_APPS_SCRIPT_SECRET=<new random secret shared only with the script>
+   ```
+
+   Remove GOOGLE_APPS_SCRIPT_URL. Release the updated Next.js app with these settings. The old reader stops in this mode.
+2. From an account authorized to download the CEO workbook, open https://script.google.com and create a private standalone project. Paste ExcelSync.gs into the default editor file. Verify the destination is your own https://petty-cash-almahy.vercel.app before running. Add Drive API v3 under Services.
+3. In Project Settings, add GOOGLE_APPS_SCRIPT_SECRET under Script Properties. Set EXCEL_TAB_NAME to the exact worksheet title for gid 1870433797 (required for multiple tabs because conversion can change IDs).
+4. Run setupExcelSync and authorize. This sends the first snapshot and installs a five-minute trigger. No Apps Script web deployment or /exec URL is needed.
+5. In the petty cash app open Google Sheets, preview the prefilled source, compare transaction count and opening balance, then confirm. The app stores the latest accepted worksheet values in a separate restricted Supabase settings row. Only a linked workbook updates the ledger. Disable the old notifyLedger trigger after switching.
+
+Changed files are converted privately to a temporary Google spreadsheet, read and deleted. Excel formulas may convert differently. Check Apps Script Executions for errors. Failed imports leave the last accepted data visible. Rerun setupExcelSync to force a refresh. Remove the syncExcel trigger to stop. Quick Entry and automatic date edits are unavailable for Excel.
+
+## Native Google Sheets only (legacy web app)
 
 1. Keep the spreadsheet private. Set the same `GOOGLE_SHEET_URL` and `GOOGLE_APPS_SCRIPT_SECRET` in Script Properties and server environment variables. Set the server's `GOOGLE_APPS_SCRIPT_URL` to the web app URL ending in /exec.
 2. Preview and confirm the connection under Google Sheets in the app.
