@@ -346,7 +346,10 @@ export default function LedgerApp({ expires }) {
     return result;
   }, [toast]);
 
-  const ledger = useMemo(() => buildLedger(data.entries, data.opening), [data]);
+  const [includeManual, setIncludeManual] = useState(false);
+  const checkpoint = data.sheet?.reconciliation;
+  const manualCount = data.entries.filter(e => e.source !== 'sheet').length;
+  const ledger = useMemo(() => buildLedger(data.entries, data.opening, checkpoint, includeManual), [data, checkpoint, includeManual]);
   const range = useMemo(() => periodRange(period || 'all', fromDate, toDate), [period, fromDate, toDate]);
   const summary = useMemo(() => summarize(ledger.rows, data.opening, range), [ledger, data.opening, range]);
 
@@ -392,6 +395,7 @@ export default function LedgerApp({ expires }) {
     const original = entryModal.entry;
     if (original) await mutate('PUT', `/api/entries/${encodeURIComponent(original.id)}`, value);
     else await mutate('POST', '/api/entries', value);
+    if (checkpoint) setIncludeManual(true);
     setEntryModal(null);
     if (value.date < range[0] || value.date > range[1]) setPeriod(value.date.slice(0, 7));
   }
@@ -409,13 +413,13 @@ export default function LedgerApp({ expires }) {
     const sheet = [
       [tr("التاريخ"), tr("الوصف"), tr("مدين (مستلم)"), tr("دائن (مدفوع)"), tr("الرصيد")],
       ['', tr("رصيد أول المدة"), null, null, money(summary.opening)],
-      ...summary.items.map((r) => [
+      ...summary.items.flatMap((r) => [[
         formatDate(r.date) || tr("بدون تاريخ"),
         r.kind === 'memo' ? tr("{} (للعلم فقط: {})", r.description, formatAmount(r.amount)) : r.description,
         r.kind === 'in' ? money(r.amount) : null,
         r.kind === 'out' ? money(r.amount) : null,
         money(r.balance),
-      ]),
+      ], ...(r.adjustmentAfter ? [['', tr("فرق مطابقة المتبقي النقدي"), null, null, money(r.balance + r.adjustmentAfter)]] : [])]),
       ['', tr("الإجمالي ورصيد آخر المدة"), money(summary.received), money(summary.paid), money(summary.closing)],
     ];
     const label = period === 'undated' ? tr("بدون تاريخ") : period === 'all' ? tr("كل الفترة") : period === 'custom' ? tr("فترة مخصصة") : monthLabel(period, en);
@@ -510,6 +514,12 @@ export default function LedgerApp({ expires }) {
             <Icon name="bell" /> {tr("الإشعارات")}
             {unread > 0 && <span className="badge">{unread > 99 ? '99+' : unread}</span>}
           </button>
+          {checkpoint && manualCount > 0 && (
+            <label className="muted">
+              <input type="checkbox" checked={includeManual} onChange={e => setIncludeManual(e.target.checked)} />
+              {en ? ' Include manual transactions' : ' تضمين العمليات اليدوية'} ({manualCount})
+            </label>
+          )}
           <SheetStatus sheet={data.sheet} ready={ready} syncing={syncing} onOpen={() => setSheetOpen(true)} onSync={syncNow} />
         </div>
 
@@ -546,10 +556,10 @@ export default function LedgerApp({ expires }) {
             <span className="dot opening"><Icon name="wallet" size={16} /></span>
             <div>
               <span className="muted">{data.sheet?.fullHistory ? tr("فرق مطابقة المتبقي النقدي") : tr("رصيد أول المدة للدفتر")}</span>
-              <Num value={data.opening} className="strong" />
+              <Num value={checkpoint?.amount ?? data.opening} className="strong" />{checkpoint && <small dir="ltr"> (C{checkpoint.row})</small>}
               {data.startDate && <span className="muted">{tr("بتاريخ")} <span className="num">{formatDate(data.startDate)}</span></span>}
             </div>
-            <button type="button" className="small" disabled={!ready} onClick={() => setOpeningOpen(true)}><Icon name="edit" size={14} /> {tr("تعديل")}</button>
+            <button type="button" className="small" hidden={Boolean(checkpoint)} disabled={!ready || Boolean(checkpoint)} onClick={() => setOpeningOpen(true)}><Icon name="edit" size={14} /> {tr("تعديل")}</button>
           </div>
           <button type="button" className="side-link excel" disabled={!ready} onClick={exportExcel}><Icon name="sheet" size={16} /> {tr("تصدير Excel")}</button>
           <div className="backup-row">
@@ -628,7 +638,7 @@ export default function LedgerApp({ expires }) {
                 <Icon name="search" size={17} />
                 <input type="search" placeholder={tr("بحث بالاسم أو الوصف أو المبلغ")} value={query} onChange={(e) => setQuery(e.target.value)} />
               </label>
-              <button type="button" className="sort" onClick={() => setAscending((a) => !a)}><Icon name="sort" size={16} /> {ascending ? tr("الأقدم أولاً") : tr("الأحدث أولاً")}</button>
+              <button type="button" className="sort" onClick={() => setAscending((a) => !a)}><Icon name="sort" size={16} /> {checkpoint ? (ascending ? (en ? 'Sheet order' : 'ترتيب الشيت') : (en ? 'Reverse sheet order' : 'ترتيب الشيت العكسي')) : ascending ? tr("الأقدم أولاً") : tr("الأحدث أولاً")}</button>
             </div>
           </div>
           {filtered && ready && (
@@ -657,6 +667,7 @@ export default function LedgerApp({ expires }) {
                         <span className={`dot ${r.kind}`}><Icon name={r.kind} size={15} /></span>
                         <div>
                           {r.description}
+                          {!!r.adjustmentAfter && <span className="memo-tag">{tr("فرق مطابقة المتبقي النقدي")} (C{checkpoint.row}) <Num value={r.adjustmentAfter} /> = <Num value={r.balance + r.adjustmentAfter} /></span>}
                           {r.kind === 'memo' && <span className="memo-tag">{tr("للعلم فقط، لا يؤثر على الرصيد:")} <Num value={r.amount} /></span>}
                         </div>
                       </div>
@@ -693,7 +704,7 @@ export default function LedgerApp({ expires }) {
     </div>
 
       <Modal open={Boolean(entryModal)} onClose={() => setEntryModal(null)} labelledBy="entryTitle">
-        {entryModal && <EntryForm entry={entryModal.entry} data={data} balance={ledger.balance}
+        {entryModal && <EntryForm entry={entryModal.entry} data={data} balance={buildLedger(data.entries, data.opening, checkpoint, true).balance}
           onSave={saveEntry} onDelete={deleteEntry} onClose={() => setEntryModal(null)} />}
       </Modal>
       <Modal open={openingOpen} onClose={() => setOpeningOpen(false)} labelledBy="openingTitle">

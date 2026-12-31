@@ -60,8 +60,11 @@ The Almahy tab imports from the header onward even if an older deployment settin
 specifies GOOGLE_SHEET_FIRST_ROW=52. Blank dates appear under No Date and All
 Periods. They sort before dated transactions and contribute to the opening
 balance of dated periods. The bank deposits between الرصيد and إجمالي الإيداعات
-are memos. The importer ignores subtotals and derives the opening difference
-from المتبقي النقدي (currently C21) minus prior cash movements. Editing an earlier
+are memos. The importer follows worksheet row order and applies the difference
+between المتبقي النقدي (currently C21) and prior cash movements at that row.
+The adjustment affects the running balance without changing receipts, payments
+or the opening balance. The dashboard and Excel export default to sheet entries.
+Select Include manual transactions to append manual entries to the statement. Editing an earlier
 cash amount changes that difference while the checkpoint stays fixed. Later cash
 edits change the closing balance. Keep these section labels and the checkpoint
 intact. If they are missing, sync stops to protect the existing ledger.

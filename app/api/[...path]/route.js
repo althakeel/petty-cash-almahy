@@ -24,6 +24,7 @@ function present(store, data) {
   const sheet = data.sheet ? {
     url: dashboardSheetUrl(data.sheet),
     fullHistory: Boolean(data.sheet.fullHistory),
+    reconciliation: data.sheet.reconciliation,
     monthFirst: Boolean(data.sheet.monthFirst),
     count: data.sheet.count ?? 0,
     skipped: data.sheet.skipped ?? [],
@@ -39,7 +40,7 @@ async function snapshot(store) {
 }
 
 function makeEvent(data, action, subject, previous, offset = 0) {
-  const { balance } = buildLedger(data.entries, data.opening);
+  const { balance } = buildLedger(data.entries, data.opening, data.sheet?.reconciliation, subject.source !== 'sheet');
   const event = { id: randomUUID(), action, at: Date.now() + offset, amount: subject.amount, balance };
   if (subject.kind) {
     Object.assign(event, { kind: subject.kind, description: subject.description, date: subject.date, entryId: subject.id });
@@ -66,7 +67,7 @@ async function readSheet(config, incoming) {
   const result = rowsToEntries(rows, { monthFirst: config.monthFirst, firstRow, fullHistory: fullHistoryFor(config) });
   if (result.error) throw new SheetError(result.error);
 
-  const digest = createHash('sha1').update(JSON.stringify([result.entries, result.opening, result.skipped, result.invalidDates])).digest('hex');
+  const digest = createHash('sha1').update(JSON.stringify([result.entries, result.opening, result.reconciliation, result.skipped, result.invalidDates])).digest('hex');
   return { ...result, digest };
 }
 
@@ -91,6 +92,7 @@ async function syncSheet(store, config, { initial = false, previewDigest } = {})
   const sheet = {
     id: config.id, gid: config.gid, monthFirst: Boolean(config.monthFirst),
     fullHistory: fullHistoryFor(config),
+    reconciliation: result.reconciliation,
     digest, count: result.entries.length, skipped: result.skipped.slice(0, 20), syncedAt: sync.at,
     invalidDates: result.invalidDates.slice(0, 20),
   };
