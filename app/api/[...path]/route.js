@@ -2,7 +2,7 @@ import { cookieName, session } from '@/lib/auth';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { getStore } from '@/lib/store';
 import { buildLedger, isDate, validateEntry } from '@/lib/ledger';
-import { almahySheet, isCeoSheet, diffEntries, parseSheetUrl, retainIncompleteRows, rowsToEntries, sheetLink } from '@/lib/sheet';
+import { dashboardSheetUrl, ceoSheet, almahySheet, isCeoSheet, diffEntries, parseSheetUrl, retainIncompleteRows, rowsToEntries, sheetLink } from '@/lib/sheet';
 import { sheetPush, fetchSheetRows, serviceAccountEmail, SheetError, scriptSheetUrl } from '@/lib/google';
 
 export const runtime = 'nodejs';
@@ -16,9 +16,13 @@ const json = (body, status = 200) => Response.json(body, { status, headers: { 'C
 const fail = (error, status = 400) => json({ error }, status);
 const validOpening = (v) => Number.isSafeInteger(v) && Math.abs(v) <= 1e13;
 
+function dashboardSource(sheet) {
+  return process.env.GOOGLE_SHEET_MODE === 'sheet-push' ? ceoSheet : sheet;
+}
+
 function present(store, data) {
   const sheet = data.sheet ? {
-    url: sheetLink(data.sheet),
+    url: dashboardSheetUrl(data.sheet),
     fullHistory: Boolean(data.sheet.fullHistory),
     monthFirst: Boolean(data.sheet.monthFirst),
     count: data.sheet.count ?? 0,
@@ -114,6 +118,15 @@ function runSync(store, config, options) {
   return task;
 }
 
+async function refreshDashboard(store, sheet) {
+  const target = dashboardSource(sheet);
+  if (sheetLink(target) === sheetLink(sheet)) return runSync(store, sheet);
+  // A prior push may have staged a snapshot before the dashboard switched workbooks.
+  const preview = await readSheet(target);
+  if (!preview.entries.length || preview.skipped.length) throw new SheetError('Check the CEO ledger rows before switching.');
+  return runSync(store, target, { initial: true, previewDigest: preview.digest });
+}
+
 async function autoSync(store, sheet) {
   if (!sheet) return false;
   if (sheet.syncedAt > sync.at) {
@@ -124,7 +137,7 @@ async function autoSync(store, sheet) {
   // Measure from request start so Google response time doesn't add another poll cycle.
   if (Date.now() - (sync.startedAt ?? sync.at) < SYNC_INTERVAL) return;
   try {
-    await runSync(store, sheet);
+    await refreshDashboard(store, sheet);
   } catch (err) {
     sync.at = Date.now();
     sync.error = err instanceof SheetError ? err.message : 'تعذر تحديث بيانات الشيت.';
@@ -258,7 +271,7 @@ async function handle(request, context) {
       const { sheet } = await store.read();
       if (!sheet) return fail('لا يوجد شيت متصل.');
       try {
-        await runSync(store, sheet);
+        await refreshDashboard(store, sheet);
       } catch (err) {
         if (!(err instanceof SheetError)) throw err;
         sync.at = Date.now();

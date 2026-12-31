@@ -35,11 +35,12 @@ test('native sheet sends only the selected tab, retries errors and skips unchang
 
 test('CEO push uses the requested tab even with the previous sheet URL configured', async (t) => {
   const { scriptSheetUrl } = await import('../lib/google.js');
-  const { parseSheetUrl, almahySheet, isCeoSheet } = await import('../lib/sheet.js');
+  const { dashboardSheetUrl, parseSheetUrl, almahySheet, isCeoSheet } = await import('../lib/sheet.js');
   const original = process.env;
   t.after(() => { process.env = original; });
   process.env = { ...original, GOOGLE_SHEET_MODE: 'sheet-push', GOOGLE_SHEET_URL: 'https://docs.google.com/spreadsheets/d/1MAblXDBm7z17u5E1hVdAMSA4mhAFU8ws/edit?gid=1870433797' };
   const target = parseSheetUrl('https://docs.google.com/spreadsheets/d/1udb7tTOl1RUldVq_70dpCdiWW3LbhF-DJ8p9C8rPfFk/edit?gid=1870433797#gid=1870433797');
+  assert.equal(dashboardSheetUrl(parseSheetUrl(process.env.GOOGLE_SHEET_URL)), 'https://docs.google.com/spreadsheets/d/1udb7tTOl1RUldVq_70dpCdiWW3LbhF-DJ8p9C8rPfFk/edit?gid=1870433797#gid=1870433797');
   assert.deepEqual(parseSheetUrl(scriptSheetUrl()), target);
   assert.ok(almahySheet(target));
   assert.equal(isCeoSheet({ ...target, gid: '0' }), false);
